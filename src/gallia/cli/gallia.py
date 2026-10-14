@@ -32,8 +32,8 @@ import argcomplete
 from pydantic import Field, create_model
 
 from gallia import exitcodes
-from gallia.command import AsyncScript
-from gallia.command.base import AsyncScriptConfig, config_type_of
+from gallia.command import AsyncScript, AsyncScriptConfig
+from gallia.command.base import config_type_of
 from gallia.command.config import GalliaBaseModel
 from gallia.config import Config, load_config_file
 from gallia.log import Loglevel, setup_logging
