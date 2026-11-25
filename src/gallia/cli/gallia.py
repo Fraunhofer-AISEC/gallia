@@ -488,10 +488,15 @@ def show_config() -> None:
         sys.exit(exitcodes.CONFIG)
 
 
-def template() -> None:
-    """
-    Prints a template config with default according to the programmatic defaults.
-    """
+def template(commands: Mapping[str, CommandTree | Command] | None = None) -> None:
+    """Print a config template with the defaults declared by the commands."""
+    if commands is None:
+        commands = load_commands()
+
+    # Configuration fields are registered when the command models are defined.
+    for _, command in iter_command_leaves(commands):
+        resolve_command(command)
+
     print(GalliaBaseModel.create_template() + "\n")
 
 
@@ -531,7 +536,10 @@ def main() -> None:
                 "resolve all plugin commands and report broken specifications",
             ),
             "--show-config": (show_config, "show loaded config"),
-            "--template": (template, "generate an annotated config template"),
+            "--template": (
+                lambda: template(gallia_commands),
+                "generate an annotated config template",
+            ),
         },
         show_help_on_zero_args=True,
     )
