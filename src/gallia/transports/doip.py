@@ -902,7 +902,13 @@ class DoIPTransport(BaseTransport, scheme="doip"):
             src_addr,
             protocol_version=protocol_version,
         )
-        await conn.write_routing_activation_request(RoutingActivationRequestTypes(activation_type))
+        try:
+            await conn.write_routing_activation_request(
+                RoutingActivationRequestTypes(activation_type)
+            )
+        except BaseException:  # including the cancellation by a timeout
+            await conn.close()
+            raise
         return conn
 
     async def connect(
