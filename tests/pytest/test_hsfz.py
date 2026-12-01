@@ -353,9 +353,7 @@ def discoverer(reverse: bool = False) -> HSFZDiscoverer:
     ("reverse", "expected"),
     [
         (False, [0x10, 0x11, 0x12]),
-        pytest.param(
-            True, [0x12, 0x11, 0x10], marks=pytest.mark.xfail(strict=True, raises=AssertionError)
-        ),
+        (True, [0x12, 0x11, 0x10]),
     ],
 )
 async def test_discover_range(
