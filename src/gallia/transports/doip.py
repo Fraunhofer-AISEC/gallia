@@ -516,10 +516,10 @@ class DoIPConnection:
         self.src_addr = src_addr
         self.protocol_version = protocol_version
         self.isolated_target_queues = isolated_target_queues
-        self._diagnostic_message_queues: dict[int, asyncio.Queue[DoIPDiagFrame]] = {
+        self._diagnostic_message_queues: dict[int, asyncio.Queue[DoIPDiagFrame | None]] = {
             0: asyncio.Queue()
         }
-        self._read_queue: asyncio.Queue[DoIPFrame] = asyncio.Queue()
+        self._read_queue: asyncio.Queue[DoIPFrame | None] = asyncio.Queue()
         self._read_task = asyncio.create_task(self._read_worker())
         self._read_task.add_done_callback(
             handle_task_error,
@@ -627,6 +627,14 @@ class DoIPConnection:
             self.reader.feed_eof()
             await self.close()
 
+    @staticmethod
+    async def _get[T](queue: asyncio.Queue[T | None]) -> T:
+        # close() puts None into the queues.
+        if (item := await queue.get()) is None:
+            queue.put_nowait(None)  # for the next reader
+            raise ConnectionError
+        return item
+
     async def get_next_non_diag_frame(self) -> DoIPFrame:
         """
         `get_next_non_diag_frame` gets the next available DoIP frame which is
@@ -637,7 +645,7 @@ class DoIPConnection:
         # the connection has been terminated.
         if self._is_closed:
             raise ConnectionError
-        return await self._read_queue.get()
+        return await self._get(self._read_queue)
 
     async def read_diag_request_raw(self, target_address: int) -> DoIPDiagFrame:
         """
@@ -655,10 +663,10 @@ class DoIPConnection:
                 await asyncio.sleep(0.1)
                 continue
 
-            (hdr, diag_message) = await self._diagnostic_message_queues[target_address].get()
+            (hdr, diag_message) = await self._get(self._diagnostic_message_queues[target_address])
 
         else:
-            (hdr, diag_message) = await self._diagnostic_message_queues[0].get()
+            (hdr, diag_message) = await self._get(self._diagnostic_message_queues[0])
 
         if target_address != 0 and (
             diag_message.SourceAddress != target_address
@@ -838,6 +846,9 @@ class DoIPConnection:
             logger.debug("DoIP connection already closed!")
             return
         self._is_closed = True
+        self._read_queue.put_nowait(None)
+        for queue in self._diagnostic_message_queues.values():
+            queue.put_nowait(None)
         logger.debug("Cancelling read worker")
         self._read_task.cancel()
         self.writer.close()

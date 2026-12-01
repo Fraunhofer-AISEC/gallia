@@ -268,10 +268,6 @@ async def test_gateway_closes_connection(
         await transport.write(bytes([0x3E, 0x00]), timeout=TEST_TIMEOUT)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="read() waits on the diag queue until the timeout instead of raising ConnectionError",
-)
 async def test_read_after_gateway_closes_connection(
     connection: tuple[DoIPTransport, GatewayConnection],
 ) -> None:
