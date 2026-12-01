@@ -3,13 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import socket
 import struct
 from collections.abc import AsyncIterator
 
 import pytest
 
+from gallia.commands.discover.hsfz import HSFZDiscoverer, HSFZDiscovererConfig
 from gallia.services.uds.core.client import UDSClient
-from gallia.services.uds.core.exception import MissingResponse
+from gallia.services.uds.core.exception import IllegalResponse, MissingResponse
 from gallia.services.uds.core.service import ReadDataByIdentifierResponse
 from gallia.transports.base import BaseTransport, TargetURI
 from gallia.transports.hsfz import HSFZConnection, HSFZTransport
@@ -196,6 +198,13 @@ async def test_unexpected_messages(transports: tuple[BaseTransport, BaseTranspor
     assert isinstance(resp, ReadDataByIdentifierResponse)
     assert resp.data_record == bytes.fromhex("ca ee ff")
 
+    # The unexpected message must not be lost.
+    assert isinstance(hsfz_transport, HSFZTransport)
+    assert hsfz_transport._conn is not None
+    frame = await hsfz_transport._conn.read_frame()
+    assert isinstance(frame, tuple)
+    assert frame[2] == bytes.fromhex("62 12 34 ca ee fe")
+
 
 @pytest.mark.asyncio
 async def test_unread_messages(dummy_server: TCPServer) -> None:
@@ -230,3 +239,169 @@ async def test_connect_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     hsfz_transport = HSFZTransport(target)
     with pytest.raises(TimeoutError):
         await hsfz_transport.connect(timeout=0.1)
+
+
+TESTER_PRESENT = bytes.fromhex("3e 00")
+ACK = ack(TESTER_PRESENT.hex())
+DATA_1 = data("01")
+DATA_2 = data("02")
+# This message has the wrong hsfz src address.
+DATA_FOREIGN = data("03", src_addr=0x11)
+
+
+def reset(transport: TCPTransport) -> None:
+    # Closing a socket with a linger time of zero sends a RST.
+    assert transport.writer is not None
+    sock = transport.writer.get_extra_info("socket")
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    transport.writer.transport.abort()
+
+
+@pytest.mark.asyncio
+async def test_write(transports: tuple[BaseTransport, BaseTransport]) -> None:
+    hsfz_transport, dummy_transport = transports
+    await dummy_transport.write(ACK)
+    await hsfz_transport.write(TESTER_PRESENT, timeout=1)
+    req = await dummy_transport.read(1)
+    assert req == bytes.fromhex("00 00 00 04 00 01 f4 10") + TESTER_PRESENT
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, raises=TimeoutError)
+@pytest.mark.parametrize("sent", [b"", DATA_1[:7]])
+async def test_connection_lost(
+    transports: tuple[BaseTransport, BaseTransport], sent: bytes
+) -> None:
+    hsfz_transport, dummy_transport = transports
+    task = asyncio.create_task(hsfz_transport.read(timeout=0.5))
+    await dummy_transport.write(sent)
+    await dummy_transport.close()
+
+    with pytest.raises(ConnectionError):
+        await task
+    # Later calls must not block either.
+    with pytest.raises(ConnectionError):
+        await hsfz_transport.read(timeout=0.5)
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, raises=TimeoutError)
+async def test_close_wakes_up_readers(transports: tuple[BaseTransport, BaseTransport]) -> None:
+    hsfz_transport, _ = transports
+    tasks = [asyncio.create_task(hsfz_transport.read(timeout=0.5)) for _ in range(2)]
+    await asyncio.sleep(0.1)
+    await hsfz_transport.close()
+    for task in tasks:
+        with pytest.raises(ConnectionError):
+            await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, raises=ConnectionResetError)
+async def test_close_after_reset(transports: tuple[BaseTransport, BaseTransport]) -> None:
+    hsfz_transport, dummy_transport = transports
+    assert isinstance(dummy_transport, TCPTransport)
+    reset(dummy_transport)
+    await asyncio.sleep(0.1)
+    try:
+        await hsfz_transport.close()
+    finally:
+        # The fixture closes the transport again.
+        assert isinstance(hsfz_transport, HSFZTransport)
+        hsfz_transport._conn = None
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, raises=AssertionError)
+async def test_order_after_ack(transports: tuple[BaseTransport, BaseTransport]) -> None:
+    hsfz_transport, dummy_transport = transports
+    await dummy_transport.write(DATA_1 + ACK + DATA_2)
+    await asyncio.sleep(0.1)
+    await hsfz_transport.write(TESTER_PRESENT, timeout=1)
+    assert await hsfz_transport.read(timeout=0.5) == b"\x01"
+    assert await hsfz_transport.read(timeout=0.5) == b"\x02"
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, raises=TimeoutError)
+async def test_write_timeout_keeps_frames(transports: tuple[BaseTransport, BaseTransport]) -> None:
+    hsfz_transport, dummy_transport = transports
+    await dummy_transport.write(DATA_1)
+    with pytest.raises(TimeoutError):
+        await hsfz_transport.write(TESTER_PRESENT, timeout=0.1)
+    assert await hsfz_transport.read(timeout=0.5) == b"\x01"
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(strict=True, raises=TimeoutError)
+async def test_read_timeout_keeps_frames(transports: tuple[BaseTransport, BaseTransport]) -> None:
+    hsfz_transport, dummy_transport = transports
+    assert isinstance(hsfz_transport, HSFZTransport)
+    assert hsfz_transport._conn is not None
+    await dummy_transport.write(DATA_FOREIGN)
+    with pytest.raises(TimeoutError):
+        await hsfz_transport.read(timeout=0.1)
+    frame = await asyncio.wait_for(hsfz_transport._conn.read_frame(), 0.5)
+    assert isinstance(frame, tuple)
+    assert frame[2] == b"\x03"
+
+
+def discoverer(reverse: bool = False) -> HSFZDiscoverer:
+    return HSFZDiscoverer(
+        HSFZDiscovererConfig(
+            hostname="127.0.0.1", port=6801, start=0x10, stop=0x12, reversed=reverse
+        )
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reverse", "expected"),
+    [
+        (False, [0x10, 0x11, 0x12]),
+        pytest.param(
+            True, [0x12, 0x11, 0x10], marks=pytest.mark.xfail(strict=True, raises=AssertionError)
+        ),
+    ],
+)
+async def test_discover_range(
+    monkeypatch: pytest.MonkeyPatch, reverse: bool, expected: list[int]
+) -> None:
+    probed = []
+
+    async def probe(_host: str, _port: int, _src: int, dst_addr: int, _timeout: float) -> None:
+        probed.append(dst_addr)
+
+    scanner = discoverer(reverse)
+    monkeypatch.setattr(scanner, "probe", probe)
+    await scanner.main()
+    assert probed == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response", "found"),
+    [
+        ("50 01 00 32 01 f4", True),
+        ("7f 10 22", True),
+        *(
+            pytest.param(
+                x, False, marks=pytest.mark.xfail(strict=True, raises=(ValueError, IllegalResponse))
+            )
+            for x in (
+                "ff",
+                "62 12 34 01",
+                "7f 22 22",
+                "50 03 00 32 01 f4",
+            )
+        ),
+    ],
+)
+async def test_discover_probe(dummy_server: TCPServer, response: str, found: bool) -> None:
+    task = asyncio.create_task(discoverer().probe("127.0.0.1", 6801, 0xF4, 0x10, 0.2))
+    dummy_transport = await dummy_server.accept()
+    await dummy_transport.write(ack("10 01") + data(response))
+    try:
+        assert (await task is not None) == found
+    finally:
+        await dummy_transport.close()
