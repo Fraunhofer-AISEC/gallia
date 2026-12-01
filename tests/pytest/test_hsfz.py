@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import asyncio
+import struct
 from collections.abc import AsyncIterator
 
 import pytest
@@ -16,6 +17,27 @@ from gallia.transports.tcp import TCPTransport
 
 target = TargetURI("hsfz://localhost:6801?dst_addr=0x10&src_addr=0xf4")
 listen_target = TargetURI("tcp://127.0.0.1:6801")
+
+TESTER_ADDR = 0xF4
+ECU_ADDR = 0x10
+
+CWORD_DATA = 0x01
+CWORD_ACK = 0x02
+
+
+# These helpers do not use the classes from gallia.transports.hsfz on purpose.
+# Otherwise, the tests would not notice a broken encoding.
+def hsfz_frame(cword: int, src_addr: int, dst_addr: int, payload: bytes) -> bytes:
+    length = len(payload) + 2
+    return struct.pack("!IHBB", length, cword, src_addr, dst_addr) + payload
+
+
+def ack(request: str) -> bytes:
+    return hsfz_frame(CWORD_ACK, TESTER_ADDR, ECU_ADDR, bytes.fromhex(request))
+
+
+def data(payload: str, src_addr: int = ECU_ADDR, dst_addr: int = TESTER_ADDR) -> bytes:
+    return hsfz_frame(CWORD_DATA, src_addr, dst_addr, bytes.fromhex(payload))
 
 
 class TCPServer:
@@ -97,11 +119,9 @@ async def test_hsfz_timeout(transports: tuple[BaseTransport, BaseTransport]) -> 
 @pytest.mark.asyncio
 async def test_hsfz_alive_check(transports: tuple[BaseTransport, BaseTransport]) -> None:
     _, dummy_transport = transports
-    await dummy_transport.write(
-        bytes([0x00, 0x00, 0x00, 0x05, 0x00, 0x12, 0xFF, 0xFF, 0xCA, 0xFF, 0xEE])
-    )
+    await dummy_transport.write(bytes.fromhex("00 00 00 05 00 12 ff ff ca ff ee"))
     resp = await dummy_transport.read(4096)
-    assert resp == bytes([0x00, 0x00, 0x00, 0x02, 0x00, 0x12, 0x00, 0xF4])
+    assert resp == bytes.fromhex("00 00 00 02 00 12 00 f4")
 
 
 @pytest.mark.asyncio
@@ -111,34 +131,13 @@ async def test_hsfz_diagnose_request(transports: tuple[BaseTransport, BaseTransp
     task = asyncio.create_task(u.read_data_by_identifier(0x1234))
     await asyncio.sleep(0.5)
     # Send hsfz ack
-    await dummy_transport.write(
-        bytes([0x00, 0x00, 0x00, 0x05, 0x00, 0x02, 0xF4, 0x10, 0x22, 0x12, 0x34])
-    )
+    await dummy_transport.write(ack("22 12 34"))
     await asyncio.sleep(0.1)
     # Send caffee back.
-    await dummy_transport.write(
-        bytes(
-            [
-                0x00,
-                0x00,
-                0x00,
-                0x08,
-                0x00,
-                0x01,
-                0x10,
-                0xF4,
-                0x62,
-                0x12,
-                0x34,
-                0xCA,
-                0xFF,
-                0xEE,
-            ]
-        )
-    )
+    await dummy_transport.write(data("62 12 34 ca ff ee"))
     resp = await task
     assert isinstance(resp, ReadDataByIdentifierResponse)
-    assert resp.data_record == bytes([0xCA, 0xFF, 0xEE])
+    assert resp.data_record == bytes.fromhex("ca ff ee")
 
 
 @pytest.mark.asyncio
@@ -155,72 +154,28 @@ async def test_request_pdu_mutex(transports: tuple[BaseTransport, BaseTransport]
         # Stupid check, but ok for this unit test.
         if req[9] == 0x12:
             # Send hsfz ack for task 1
-            await dummy_transport.write(
-                bytes([0x00, 0x00, 0x00, 0x05, 0x00, 0x02, 0xF4, 0x10, 0x22, 0x12, 0x34])
-            )
+            await dummy_transport.write(ack("22 12 34"))
         else:
             # Send hsfz ack for task 2
-            await dummy_transport.write(
-                bytes([0x00, 0x00, 0x00, 0x05, 0x00, 0x02, 0xF4, 0x10, 0x22, 0x43, 0x21])
-            )
+            await dummy_transport.write(ack("22 43 21"))
         await asyncio.sleep(0.1)
         # We did not have our morning coffee yet; send a response pending.
-        await dummy_transport.write(
-            bytes([0x00, 0x00, 0x00, 0x05, 0x00, 0x01, 0x10, 0xF4, 0x7F, 0x22, 0x78])
-        )
+        await dummy_transport.write(data("7f 22 78"))
         await asyncio.sleep(0.3)
         if req[9] == 0x12:
             # Send caffee back.
-            await dummy_transport.write(
-                bytes(
-                    [
-                        0x00,
-                        0x00,
-                        0x00,
-                        0x08,
-                        0x00,
-                        0x01,
-                        0x10,
-                        0xF4,
-                        0x62,
-                        0x12,
-                        0x34,
-                        0xCA,
-                        0xFF,
-                        0xEE,
-                    ]
-                )
-            )
+            await dummy_transport.write(data("62 12 34 ca ff ee"))
         else:
             # Send caeeff back.
-            await dummy_transport.write(
-                bytes(
-                    [
-                        0x00,
-                        0x00,
-                        0x00,
-                        0x08,
-                        0x00,
-                        0x01,
-                        0x10,
-                        0xF4,
-                        0x62,
-                        0x43,
-                        0x21,
-                        0xCA,
-                        0xEE,
-                        0xFF,
-                    ]
-                )
-            )
+            await dummy_transport.write(data("62 43 21 ca ee ff"))
 
     resp = await task1
     assert isinstance(resp, ReadDataByIdentifierResponse)
-    assert resp.data_record == bytes([0xCA, 0xFF, 0xEE])
+    assert resp.data_record == bytes.fromhex("ca ff ee")
 
     resp = await task2
     assert isinstance(resp, ReadDataByIdentifierResponse)
-    assert resp.data_record == bytes([0xCA, 0xEE, 0xFF])
+    assert resp.data_record == bytes.fromhex("ca ee ff")
 
 
 @pytest.mark.asyncio
@@ -230,54 +185,16 @@ async def test_unexpected_messages(transports: tuple[BaseTransport, BaseTranspor
     task = asyncio.create_task(u.read_data_by_identifier(0x1234))
 
     await dummy_transport.read(4096)
+    await dummy_transport.write(ack("22 12 34"))
     await dummy_transport.write(
-        bytes([0x00, 0x00, 0x00, 0x05, 0x00, 0x02, 0xF4, 0x10, 0x22, 0x12, 0x34])
+        # This message has the wrong hsfz dst address.
+        # Must be ignored.
+        data("62 12 34 ca ee fe", dst_addr=0xF5)
     )
-    await dummy_transport.write(
-        bytes(
-            [
-                # This message has the wrong hsfz dst address.
-                # Must be ignored.
-                0x00,
-                0x00,
-                0x00,
-                0x08,
-                0x00,
-                0x01,
-                0x10,
-                0xF5,
-                0x62,
-                0x12,
-                0x34,
-                0xCA,
-                0xEE,
-                0xFE,
-            ]
-        )
-    )
-    await dummy_transport.write(
-        bytes(
-            [
-                0x00,
-                0x00,
-                0x00,
-                0x08,
-                0x00,
-                0x01,
-                0x10,
-                0xF4,
-                0x62,
-                0x12,
-                0x34,
-                0xCA,
-                0xEE,
-                0xFF,
-            ]
-        )
-    )
+    await dummy_transport.write(data("62 12 34 ca ee ff"))
     resp = await task
     assert isinstance(resp, ReadDataByIdentifierResponse)
-    assert resp.data_record == bytes([0xCA, 0xEE, 0xFF])
+    assert resp.data_record == bytes.fromhex("ca ee ff")
 
 
 @pytest.mark.asyncio
@@ -285,40 +202,20 @@ async def test_unread_messages(dummy_server: TCPServer) -> None:
     hsfz_conn = await HSFZConnection.connect("127.0.0.1", 6801, 0xF4, 0x10, 1.0)
     dummy_transport = await dummy_server.accept()
 
-    tester_present = bytes([0x3E, 0x80])
-    session_change = bytes([0x10, 0x01])
+    tester_present = bytes.fromhex("3e 80")
+    session_change = bytes.fromhex("10 01")
 
     # Write HSFZ ACK.
-    await dummy_transport.write(
-        bytes([0x00, 0x00, 0x00, 0x04, 0x00, 0x02, 0xF4, 0x10]) + tester_present
-    )
-    await dummy_transport.write(
-        bytes(
-            [
-                0x00,
-                0x00,
-                0x00,
-                0x05,
-                0x00,
-                0x01,
-                0x10,
-                0xF4,
-                0xCA,
-                0xFF,
-                0xEE,
-            ]
-        )
-    )
+    await dummy_transport.write(ack(tester_present.hex()))
+    await dummy_transport.write(data("ca ff ee"))
     await hsfz_conn.write_diag_request(tester_present)
 
     # Write HSFZ ACK.
-    await dummy_transport.write(
-        bytes([0x00, 0x00, 0x00, 0x04, 0x00, 0x02, 0xF4, 0x10]) + session_change
-    )
+    await dummy_transport.write(ack(session_change.hex()))
     await dummy_transport.read(4096)
     frame = await hsfz_conn.read_frame()
     assert isinstance(frame, tuple)
-    assert frame[2] == bytes([0xCA, 0xFF, 0xEE])
+    assert frame[2] == bytes.fromhex("ca ff ee")
     await hsfz_conn.close()
 
 
