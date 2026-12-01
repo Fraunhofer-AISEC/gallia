@@ -267,7 +267,6 @@ async def test_write(transports: tuple[BaseTransport, BaseTransport]) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=TimeoutError)
 @pytest.mark.parametrize("sent", [b"", DATA_1[:7]])
 async def test_connection_lost(
     transports: tuple[BaseTransport, BaseTransport], sent: bytes
@@ -285,7 +284,6 @@ async def test_connection_lost(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=TimeoutError)
 async def test_close_wakes_up_readers(transports: tuple[BaseTransport, BaseTransport]) -> None:
     hsfz_transport, _ = transports
     tasks = [asyncio.create_task(hsfz_transport.read(timeout=0.5)) for _ in range(2)]
@@ -404,3 +402,13 @@ async def test_discover_probe(dummy_server: TCPServer, response: str, found: boo
         assert (await task is not None) == found
     finally:
         await dummy_transport.close()
+
+
+@pytest.mark.asyncio
+async def test_discover_probe_connection_closed(dummy_server: TCPServer) -> None:
+    task = asyncio.create_task(discoverer().probe("127.0.0.1", 6801, 0xF4, 0x10, 0.5))
+    dummy_transport = await dummy_server.accept()
+    await dummy_transport.read(1024)
+    await dummy_transport.write(ack("10 01") + data("50 01 00 32 01 f4"))
+    await dummy_transport.close()
+    assert await task is not None

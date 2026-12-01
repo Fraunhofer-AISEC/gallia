@@ -46,7 +46,7 @@ class HSFZDiscoverer(AsyncScript[HSFZDiscovererConfig]):
         while True:
             try:
                 raw_resp = await asyncio.wait_for(conn.read_diag_request(), timeout)
-            except TimeoutError:
+            except (TimeoutError, ConnectionError):
                 return result
 
             resp = DiagnosticSessionControlResponse.parse_static(raw_resp)

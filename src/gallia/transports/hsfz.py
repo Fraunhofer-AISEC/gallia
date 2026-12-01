@@ -95,7 +95,7 @@ class HSFZConnection:
         self.src_addr = src_addr
         self.dst_addr = dst_addr
         self.ack_timeout = ack_timeout
-        self._read_queue: asyncio.Queue[HSFZDiagFrame | int] = asyncio.Queue()
+        self._read_queue: asyncio.Queue[HSFZDiagFrame | int | None] = asyncio.Queue()
         self._read_task = asyncio.create_task(self._read_worker())
         self._read_task.add_done_callback(
             handle_task_error,
@@ -194,6 +194,9 @@ class HSFZConnection:
             logger.debug(f"read worker received EOF: {e}")
         except Exception as e:
             logger.critical(f"read worker died: {e}")
+        finally:
+            # Wake up everyone who is still waiting for frames.
+            self._read_queue.put_nowait(None)
 
     async def _unpack_frame(self, frame: HSFZDiagFrame | int) -> HSFZDiagFrame:
         # I little hack, but it is either a tuple or an int….
@@ -213,7 +216,11 @@ class HSFZConnection:
             else:
                 raise RuntimeError("connection already closed")
 
-        return await self._read_queue.get()
+        if (frame := await self._read_queue.get()) is None:
+            # There might be other readers waiting on this queue.
+            self._read_queue.put_nowait(None)
+            raise ConnectionError("HSFZ connection is closed")
+        return frame
 
     async def read_diag_request(self) -> bytes:
         unexpected_packets = []
