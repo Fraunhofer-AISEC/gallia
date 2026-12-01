@@ -4,8 +4,19 @@
 
 __lazy_modules__ = {"gallia.command.uds"}
 
+import sys
+from typing import TYPE_CHECKING
+
 from gallia.command.base import AsyncScript, AsyncScriptConfig
-from gallia.command.uds import UDSScanner, UDSScannerConfig
+
+if TYPE_CHECKING or sys.version_info >= (3, 15):
+    from gallia.command.uds import UDSScanner, UDSScannerConfig
+else:
+    from gallia._lazy import lazy_exports
+
+    __getattr__ = lazy_exports(
+        __name__, {"UDSScanner": "gallia.command.uds", "UDSScannerConfig": "gallia.command.uds"}
+    )
 
 __all__ = [
     "AsyncScript",

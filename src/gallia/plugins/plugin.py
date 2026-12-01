@@ -6,16 +6,19 @@ from __future__ import annotations
 
 __lazy_modules__ = {"gallia.command", "gallia.services.uds", "gallia.transports"}
 
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator, Mapping, MutableMapping
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.metadata import entry_points
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gallia.command import AsyncScript
-from gallia.services.uds import ECU
-from gallia.transports import BaseTransport, TargetURI
+
+if TYPE_CHECKING or sys.version_info >= (3, 15):
+    from gallia.services.uds import ECU
+    from gallia.transports import BaseTransport, TargetURI
 
 # A factory can refer to a lazy import without loading it when building the tree.
 type Command = type[AsyncScript[Any]] | Callable[[], type[AsyncScript[Any]]]

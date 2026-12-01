@@ -2,56 +2,33 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
 __lazy_modules__ = {
-    "gallia.commands",
-    "gallia.commands.primitive.uds.dddi",
-    "gallia.commands.script.rerun",
+    "gallia",
+    "gallia.commands.primitive.uds",
+    "gallia.commands.script",
     "gallia.services.uds",
     "gallia.transports",
 }
 
 import sys
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
-from gallia.commands import (
-    ClearDTCPrimitive,
-    ControlDTCPrimitive,
-    DoIPDiscoverer,
-    ECUResetPrimitive,
-    GenericPDUPrimitive,
-    HSFZDiscoverer,
-    IOCBIPrimitive,
-    MemoryFunctionsScanner,
-    PingPrimitive,
-    ReadByIdentifierPrimitive,
-    ReadDTCPrimitive,
-    ResetScanner,
-    RMBAPrimitive,
-    RTCLPrimitive,
-    SASeedsDumper,
-    ScanIdentifiers,
-    SendPDUPrimitive,
-    ServicesScanner,
-    SessionsScanner,
-    VINPrimitive,
-    WMBAPrimitive,
-    WriteByIdentifierPrimitive,
-)
-from gallia.commands.primitive.uds.dddi import (
-    ClearDynamicallyDefinedDataIdentifierDDDIPrimitive,
-    DefineByIdentifierDDDIPrimitive,
-    DefineByMemoryAddressDDDIPrimitive,
-)
-from gallia.commands.script.rerun import Rerunner
+from gallia import commands
 from gallia.plugins.plugin import Command, CommandTree, Plugin
-from gallia.services.uds import ECU
-from gallia.transports import BaseTransport, registry
 
-if sys.platform.startswith("linux"):
-    from gallia.commands import DbVirtualECU, IsotpDiscoverer, PDUFuzzer, RngVirtualECU
+if TYPE_CHECKING or sys.version_info >= (3, 15):
+    from gallia.commands.primitive.uds import dddi
+    from gallia.commands.script import rerun
+    from gallia.services.uds import ECU
+    from gallia.transports import BaseTransport
+else:
+    from gallia._lazy import lazy_module
 
-if sys.platform == "win32":
-    from gallia.commands import FRConfigDump, FRDump
+    dddi = lazy_module("gallia.commands.primitive.uds.dddi")
+    rerun = lazy_module("gallia.commands.script.rerun")
 
 
 class UDSPlugin(Plugin):
@@ -65,10 +42,14 @@ class UDSPlugin(Plugin):
 
     @classmethod
     def transports(cls) -> list[type[BaseTransport]]:
+        from gallia.transports import registry
+
         return registry
 
     @classmethod
     def ecus(cls) -> list[type[ECU]]:
+        from gallia.services.uds import ECU
+
         return [ECU]
 
     @classmethod
@@ -77,8 +58,8 @@ class UDSPlugin(Plugin):
             "discover": CommandTree(
                 description="discover scanners for hosts and endpoints",
                 subtree={
-                    "doip": lambda: DoIPDiscoverer,
-                    "hsfz": lambda: HSFZDiscoverer,
+                    "doip": lambda: commands.DoIPDiscoverer,
+                    "hsfz": lambda: commands.HSFZDiscoverer,
                 },
             ),
             "primitive": CommandTree(
@@ -87,39 +68,39 @@ class UDSPlugin(Plugin):
                     "uds": CommandTree(
                         description="Universal Diagnostic Services",
                         subtree={
-                            "rdbi": lambda: ReadByIdentifierPrimitive,
+                            "rdbi": lambda: commands.ReadByIdentifierPrimitive,
                             "dddi": CommandTree(
                                 description="DynamicallyDefineDataIdentifiers",
                                 subtree={
-                                    "identifier": lambda: DefineByIdentifierDDDIPrimitive,
-                                    "memory": lambda: DefineByMemoryAddressDDDIPrimitive,
+                                    "identifier": lambda: dddi.DefineByIdentifierDDDIPrimitive,
+                                    "memory": lambda: dddi.DefineByMemoryAddressDDDIPrimitive,
                                     "clear": lambda: (
-                                        ClearDynamicallyDefinedDataIdentifierDDDIPrimitive
+                                        dddi.ClearDynamicallyDefinedDataIdentifierDDDIPrimitive
                                     ),
                                 },
                             ),
                             "dtc": CommandTree(
                                 description="DiagnosticTroubleCodes",
                                 subtree={
-                                    "clear": lambda: ClearDTCPrimitive,
-                                    "control": lambda: ControlDTCPrimitive,
-                                    "read": lambda: ReadDTCPrimitive,
+                                    "clear": lambda: commands.ClearDTCPrimitive,
+                                    "control": lambda: commands.ControlDTCPrimitive,
+                                    "read": lambda: commands.ReadDTCPrimitive,
                                 },
                             ),
-                            "ecu-reset": lambda: ECUResetPrimitive,
-                            "vin": lambda: VINPrimitive,
-                            "iocbi": lambda: IOCBIPrimitive,
-                            "ping": lambda: PingPrimitive,
-                            "rmba": lambda: RMBAPrimitive,
-                            "rtcl": lambda: RTCLPrimitive,
-                            "pdu": lambda: SendPDUPrimitive,
-                            "wmba": lambda: WMBAPrimitive,
-                            "wdbi": lambda: WriteByIdentifierPrimitive,
+                            "ecu-reset": lambda: commands.ECUResetPrimitive,
+                            "vin": lambda: commands.VINPrimitive,
+                            "iocbi": lambda: commands.IOCBIPrimitive,
+                            "ping": lambda: commands.PingPrimitive,
+                            "rmba": lambda: commands.RMBAPrimitive,
+                            "rtcl": lambda: commands.RTCLPrimitive,
+                            "pdu": lambda: commands.SendPDUPrimitive,
+                            "wmba": lambda: commands.WMBAPrimitive,
+                            "wdbi": lambda: commands.WriteByIdentifierPrimitive,
                         },
                     ),
                     "generic": CommandTree(
                         description="generic networks primitives",
-                        subtree={"pdu": lambda: GenericPDUPrimitive},
+                        subtree={"pdu": lambda: commands.GenericPDUPrimitive},
                     ),
                 },
             ),
@@ -129,26 +110,26 @@ class UDSPlugin(Plugin):
                     "uds": CommandTree(
                         description="Universal Diagnostic Services",
                         subtree={
-                            "memory": lambda: MemoryFunctionsScanner,
-                            "reset": lambda: ResetScanner,
-                            "dump-seeds": lambda: SASeedsDumper,
-                            "identifiers": lambda: ScanIdentifiers,
-                            "sessions": lambda: SessionsScanner,
-                            "services": lambda: ServicesScanner,
+                            "memory": lambda: commands.MemoryFunctionsScanner,
+                            "reset": lambda: commands.ResetScanner,
+                            "dump-seeds": lambda: commands.SASeedsDumper,
+                            "identifiers": lambda: commands.ScanIdentifiers,
+                            "sessions": lambda: commands.SessionsScanner,
+                            "services": lambda: commands.ServicesScanner,
                         },
                     )
                 },
             ),
             "script": CommandTree(
                 description="miscellaneous helper scripts",
-                subtree={"rerun": lambda: Rerunner},
+                subtree={"rerun": lambda: rerun.Rerunner},
             ),
         }
 
         if sys.platform.startswith("linux"):
             tree["discover"].subtree.update(
                 {
-                    "isotp": lambda: IsotpDiscoverer,
+                    "isotp": lambda: commands.IsotpDiscoverer,
                 }
             )
 
@@ -159,7 +140,7 @@ class UDSPlugin(Plugin):
                         subtree={
                             "uds": CommandTree(
                                 description="Universal Diagnostic Services",
-                                subtree={"pdu": lambda: PDUFuzzer},
+                                subtree={"pdu": lambda: commands.PDUFuzzer},
                             )
                         },
                     ),
@@ -171,8 +152,8 @@ class UDSPlugin(Plugin):
                     "vecu": CommandTree(
                         description="spawn a virtual UDS ECU",
                         subtree={
-                            "db": lambda: DbVirtualECU,
-                            "rng": lambda: RngVirtualECU,
+                            "db": lambda: commands.DbVirtualECU,
+                            "rng": lambda: commands.RngVirtualECU,
                         },
                     ),
                 }
@@ -181,8 +162,8 @@ class UDSPlugin(Plugin):
         if sys.platform == "win32":
             tree["script"].subtree.update(
                 {
-                    "fr-dump": lambda: FRDump,
-                    "fr-dump-config": lambda: FRConfigDump,
+                    "fr-dump": lambda: commands.FRDump,
+                    "fr-dump-config": lambda: commands.FRConfigDump,
                 }
             )
 

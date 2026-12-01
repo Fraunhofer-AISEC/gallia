@@ -9,19 +9,19 @@ import dataclasses
 import json
 import os
 import signal
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import MutableMapping
 from datetime import UTC, datetime
 from enum import Enum, unique
 from logging import WARNING
 from pathlib import Path
-from typing import Any, cast, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 from pydantic import ConfigDict
 
 from gallia import exitcodes
 from gallia.command.config import Field, GalliaBaseModel
-from gallia.db import handler
 from gallia.log import (
     Loglevel,
     _ZstdFileHandler,
@@ -31,6 +31,13 @@ from gallia.log import (
     tz,
 )
 from gallia.utils import camel_to_snake
+
+if TYPE_CHECKING or sys.version_info >= (3, 15):
+    from gallia.db import handler
+else:
+    from gallia._lazy import lazy_module
+
+    handler = lazy_module("gallia.db.handler")
 
 
 @unique

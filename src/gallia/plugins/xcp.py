@@ -2,15 +2,13 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-__lazy_modules__ = {"gallia.commands"}
+__lazy_modules__ = {"gallia"}
 
 import sys
 from collections.abc import Mapping
 
+from gallia import commands
 from gallia.plugins.plugin import Command, CommandTree, Plugin
-
-if sys.platform.startswith("linux"):
-    from gallia.commands import CanFindXCP
 
 
 class XCPPlugin(Plugin):
@@ -30,7 +28,7 @@ class XCPPlugin(Plugin):
             tree = {
                 "discover": CommandTree(
                     description=None,
-                    subtree={"xcp": lambda: CanFindXCP},
+                    subtree={"xcp": lambda: commands.CanFindXCP},
                 )
             }
 

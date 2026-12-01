@@ -4,9 +4,11 @@
 
 import subprocess
 import sys
+from importlib import import_module
 
 import pytest
 
+from gallia import commands
 from gallia.plugins.plugin import load_plugins, validate_plugins
 
 
@@ -33,7 +35,6 @@ def test_builtin_plugins_registered() -> None:
     assert "Gallia XCP" in names
 
 
-@pytest.mark.skipif(sys.version_info < (3, 15), reason="requires native lazy imports")
 def test_builtin_commands_load_on_demand() -> None:
     subprocess.run(
         [
@@ -46,7 +47,9 @@ from gallia.plugins.plugin import CommandTree, resolve_command
 from gallia.plugins.uds import UDSPlugin
 
 commands = UDSPlugin.commands()
-assert 'gallia.commands' not in sys.modules
+assert 'gallia.commands.discover.doip' not in sys.modules
+if sys.version_info >= (3, 15):
+    assert 'gallia.commands' not in sys.modules
 
 discover = commands['discover']
 assert isinstance(discover, CommandTree)
@@ -58,3 +61,12 @@ assert 'gallia.commands._registry' not in sys.modules
         ],
         check=True,
     )
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 15), reason="native lazy imports are used")
+def test_lazy_exports_in_sync() -> None:
+    exports: dict[str, str] = vars(commands)["_exports"]
+    assert set(exports) == {*commands.__all__, "registry"}
+
+    for name, module in exports.items():
+        assert getattr(commands, name) is getattr(import_module(module), name)
