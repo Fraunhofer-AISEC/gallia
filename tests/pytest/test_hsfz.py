@@ -297,7 +297,6 @@ async def test_close_wakes_up_readers(transports: tuple[BaseTransport, BaseTrans
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=ConnectionResetError)
 async def test_close_after_reset(transports: tuple[BaseTransport, BaseTransport]) -> None:
     hsfz_transport, dummy_transport = transports
     assert isinstance(dummy_transport, TCPTransport)

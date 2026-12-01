@@ -305,7 +305,10 @@ class HSFZConnection:
         self._closed = True
         self._read_task.cancel()
         self.writer.close()
-        await self.writer.wait_closed()
+        try:
+            await self.writer.wait_closed()
+        except ConnectionError as e:
+            logger.debug(f"connection was already lost: {e!r}")
 
 
 class HSFZConfig(BaseModel):
