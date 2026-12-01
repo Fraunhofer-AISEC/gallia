@@ -685,14 +685,15 @@ class DoIPConnection:
         _, payload = await self.read_diag_request_raw(target_address)
         return payload.UserData
 
-    async def _read_diagnostic_message_ack(self, request: DiagnosticMessage) -> None:
+    async def _read_diagnostic_message_ack(
+        self, request: DiagnosticMessage, unexpected_packets: list[DoIPFrame]
+    ) -> None:
         """
         This function reads a DoIP Diagnostic Message ACK that belongs to a
         certain request and logs a warning in case of mismatches.
-        Incorrect messages are re-added to the queue.
+        Incorrect messages are added to `unexpected_packets`.
         """
 
-        unexpected_packets: list[tuple[Any, Any]] = []
         while True:
             hdr, response = await self.get_next_non_diag_frame()
 
@@ -730,10 +731,6 @@ class DoIPConnection:
                 )
                 unexpected_packets.append((hdr, response))
                 continue
-
-            # Do not consume unexpected packets, but re-add them to the queue for other consumers
-            for item in unexpected_packets:
-                await self._read_queue.put(item)
 
             if isinstance(response, DiagnosticMessageNegativeAcknowledgement):
                 raise DiagnosticMessageNegativeAckError(response.ACKCode)
@@ -785,10 +782,11 @@ class DoIPConnection:
         async with self._write_mutex:
             await self.write_request_raw(hdr, payload)
 
+            unexpected_packets: list[DoIPFrame] = []
             # DiagnosticMessages triggers an ACK message of the DoIP node/gateway that needs to be handled
             try:
                 await asyncio.wait_for(
-                    self._read_diagnostic_message_ack(payload),
+                    self._read_diagnostic_message_ack(payload, unexpected_packets),
                     TimingAndCommunicationParameters.DiagnosticMessageMessageAckTimeout / 1000,
                 )
             except TimeoutError:
@@ -797,6 +795,10 @@ class DoIPConnection:
                 )
                 # While not receiving a DoIP ACK is a violation of the standard, we deliberately
                 # do not close the connection or raise a BrokenPipeError here, since it's not yet a problem
+            finally:
+                # Do not consume unexpected packets, but re-add them to the queue for other consumers
+                for item in unexpected_packets:
+                    self._read_queue.put_nowait(item)
 
     async def write_routing_activation_request(
         self,
