@@ -309,7 +309,6 @@ async def test_close_after_reset(transports: tuple[BaseTransport, BaseTransport]
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=AssertionError)
 async def test_order_after_ack(transports: tuple[BaseTransport, BaseTransport]) -> None:
     hsfz_transport, dummy_transport = transports
     await dummy_transport.write(DATA_1 + ACK + DATA_2)
@@ -320,7 +319,6 @@ async def test_order_after_ack(transports: tuple[BaseTransport, BaseTransport]) 
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=TimeoutError)
 async def test_write_timeout_keeps_frames(transports: tuple[BaseTransport, BaseTransport]) -> None:
     hsfz_transport, dummy_transport = transports
     await dummy_transport.write(DATA_1)
@@ -330,7 +328,6 @@ async def test_write_timeout_keeps_frames(transports: tuple[BaseTransport, BaseT
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, raises=TimeoutError)
 async def test_read_timeout_keeps_frames(transports: tuple[BaseTransport, BaseTransport]) -> None:
     hsfz_transport, dummy_transport = transports
     assert isinstance(hsfz_transport, HSFZTransport)
