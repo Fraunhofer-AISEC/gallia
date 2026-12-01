@@ -368,6 +368,14 @@ class DoIPDiscoverer(AsyncScript[DoIPDiscovererConfig]):
                     correct_rat,
                     correct_src,
                 )
+
+                # The reader is bound to the closed connection. Without a new one, nobody
+                # would read the responses of the remaining targets.
+                reader_task.cancel()
+                await reader_task
+                reader_task = asyncio.create_task(
+                    self.task_read_diagnostic_messages(conn, target_template)
+                )
                 continue
 
         logger.notice(
