@@ -11,7 +11,7 @@ import pytest
 
 from gallia.commands.discover.hsfz import HSFZDiscoverer, HSFZDiscovererConfig
 from gallia.services.uds.core.client import UDSClient
-from gallia.services.uds.core.exception import IllegalResponse, MissingResponse
+from gallia.services.uds.core.exception import MissingResponse
 from gallia.services.uds.core.service import ReadDataByIdentifierResponse
 from gallia.transports.base import BaseTransport, TargetURI
 from gallia.transports.hsfz import HSFZConnection, HSFZTransport
@@ -376,17 +376,10 @@ async def test_discover_range(
     [
         ("50 01 00 32 01 f4", True),
         ("7f 10 22", True),
-        *(
-            pytest.param(
-                x, False, marks=pytest.mark.xfail(strict=True, raises=(ValueError, IllegalResponse))
-            )
-            for x in (
-                "ff",
-                "62 12 34 01",
-                "7f 22 22",
-                "50 03 00 32 01 f4",
-            )
-        ),
+        ("ff", False),
+        ("62 12 34 01", False),
+        ("7f 22 22", False),
+        ("50 03 00 32 01 f4", False),
     ],
 )
 async def test_discover_probe(dummy_server: TCPServer, response: str, found: bool) -> None:
