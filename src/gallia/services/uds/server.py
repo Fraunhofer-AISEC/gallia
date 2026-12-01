@@ -594,7 +594,9 @@ class RandomUDSServer(UDSServer):
                 request.service_id, UDSErrorCodes.incorrectMessageLengthOrInvalidFormat
             )
 
-        return request.RESPONSE_TYPE(request.routine_identifier, rng.random_payload())
+        response_type = request.RESPONSE_TYPE
+        assert issubclass(response_type, service.RoutineControlResponse)
+        return response_type(request.routine_identifier, rng.random_payload())
 
     def read_data_by_identifier(
         self, request: service.ReadDataByIdentifierRequest
@@ -640,7 +642,9 @@ class RandomUDSServer(UDSServer):
                 request.service_id, UDSErrorCodes.incorrectMessageLengthOrInvalidFormat
             )
 
-        return request.RESPONSE_TYPE(request.data_identifier, rng.random_payload(min_len=1))
+        response_type = request.RESPONSE_TYPE
+        assert issubclass(response_type, service.InputOutputControlByIdentifierResponse)
+        return response_type(request.data_identifier, rng.random_payload(min_len=1))
 
     def clear_diagnostic_information(
         self, request: service.ClearDiagnosticInformationRequest
@@ -679,7 +683,7 @@ class RandomUDSServer(UDSServer):
 
 class DBUDSServer(UDSServer):
     # The subclass only changes the defaults; UDSServer instantiates it via self.Behavior().
-    class Behavior(UDSServer.Behavior):  # ty: ignore[invalid-attribute-override]
+    class Behavior(UDSServer.Behavior):
         default_response_if_service_not_supported: bool = False
         default_response_if_missing_sub_function: bool = False
         default_response_if_sub_function_not_supported: bool = False
