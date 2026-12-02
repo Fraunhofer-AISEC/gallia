@@ -2,49 +2,33 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
+__lazy_modules__ = {
+    "gallia",
+    "gallia.commands.primitive.uds",
+    "gallia.commands.script",
+    "gallia.services.uds",
+    "gallia.transports",
+}
+
 import sys
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING
 
-from gallia.command import AsyncScript
-from gallia.commands import HSFZDiscoverer
-from gallia.commands.discover.doip import DoIPDiscoverer
-from gallia.commands.primitive.generic.pdu import GenericPDUPrimitive
-from gallia.commands.primitive.uds.dddi import (
-    ClearDynamicallyDefinedDataIdentifierDDDIPrimitive,
-    DefineByIdentifierDDDIPrimitive,
-    DefineByMemoryAddressDDDIPrimitive,
-)
-from gallia.commands.primitive.uds.dtc import (
-    ClearDTCPrimitive,
-    ControlDTCPrimitive,
-    ReadDTCPrimitive,
-)
-from gallia.commands.primitive.uds.ecu_reset import ECUResetPrimitive
-from gallia.commands.primitive.uds.iocbi import IOCBIPrimitive
-from gallia.commands.primitive.uds.pdu import SendPDUPrimitive
-from gallia.commands.primitive.uds.ping import PingPrimitive
-from gallia.commands.primitive.uds.rdbi import (
-    ReadByIdentifierPrimitive,
-)
-from gallia.commands.primitive.uds.rmba import RMBAPrimitive
-from gallia.commands.primitive.uds.rtcl import RTCLPrimitive
-from gallia.commands.primitive.uds.vin import VINPrimitive
-from gallia.commands.primitive.uds.wdbi import (
-    WriteByIdentifierPrimitive,
-)
-from gallia.commands.primitive.uds.wmba import WMBAPrimitive
-from gallia.commands.scan.uds.identifiers import ScanIdentifiers
-from gallia.commands.scan.uds.memory import MemoryFunctionsScanner
-from gallia.commands.scan.uds.reset import ResetScanner
-from gallia.commands.scan.uds.sa_dump_seeds import SASeedsDumper
-from gallia.commands.scan.uds.services import ServicesScanner
-from gallia.commands.scan.uds.sessions import SessionsScanner
-from gallia.commands.script.rerun import Rerunner
-from gallia.commands.script.vecu import DbVirtualECU, RngVirtualECU
-from gallia.plugins.plugin import CommandTree, Plugin
-from gallia.services.uds import ECU
-from gallia.transports import BaseTransport, registry
+from gallia import commands
+from gallia.plugins.plugin import Command, CommandTree, Plugin
+
+if TYPE_CHECKING or sys.version_info >= (3, 15):
+    from gallia.commands.primitive.uds import dddi
+    from gallia.commands.script import rerun
+    from gallia.services.uds import ECU
+    from gallia.transports import BaseTransport
+else:
+    from gallia._lazy import lazy_module
+
+    dddi = lazy_module("gallia.commands.primitive.uds.dddi")
+    rerun = lazy_module("gallia.commands.script.rerun")
 
 
 class UDSPlugin(Plugin):
@@ -58,18 +42,25 @@ class UDSPlugin(Plugin):
 
     @classmethod
     def transports(cls) -> list[type[BaseTransport]]:
+        from gallia.transports import registry
+
         return registry
 
     @classmethod
     def ecus(cls) -> list[type[ECU]]:
+        from gallia.services.uds import ECU
+
         return [ECU]
 
     @classmethod
-    def commands(cls) -> Mapping[str, CommandTree | type[AsyncScript[Any]]]:
+    def commands(cls) -> Mapping[str, CommandTree | Command]:
         tree = {
             "discover": CommandTree(
                 description="discover scanners for hosts and endpoints",
-                subtree={"doip": DoIPDiscoverer, "hsfz": HSFZDiscoverer},
+                subtree={
+                    "doip": lambda: commands.DoIPDiscoverer,
+                    "hsfz": lambda: commands.HSFZDiscoverer,
+                },
             ),
             "primitive": CommandTree(
                 description="protocol specific primitives",
@@ -77,37 +68,39 @@ class UDSPlugin(Plugin):
                     "uds": CommandTree(
                         description="Universal Diagnostic Services",
                         subtree={
-                            "rdbi": ReadByIdentifierPrimitive,
+                            "rdbi": lambda: commands.ReadByIdentifierPrimitive,
                             "dddi": CommandTree(
                                 description="DynamicallyDefineDataIdentifiers",
                                 subtree={
-                                    "identifier": DefineByIdentifierDDDIPrimitive,
-                                    "memory": DefineByMemoryAddressDDDIPrimitive,
-                                    "clear": ClearDynamicallyDefinedDataIdentifierDDDIPrimitive,
+                                    "identifier": lambda: dddi.DefineByIdentifierDDDIPrimitive,
+                                    "memory": lambda: dddi.DefineByMemoryAddressDDDIPrimitive,
+                                    "clear": lambda: (
+                                        dddi.ClearDynamicallyDefinedDataIdentifierDDDIPrimitive
+                                    ),
                                 },
                             ),
                             "dtc": CommandTree(
                                 description="DiagnosticTroubleCodes",
                                 subtree={
-                                    "clear": ClearDTCPrimitive,
-                                    "control": ControlDTCPrimitive,
-                                    "read": ReadDTCPrimitive,
+                                    "clear": lambda: commands.ClearDTCPrimitive,
+                                    "control": lambda: commands.ControlDTCPrimitive,
+                                    "read": lambda: commands.ReadDTCPrimitive,
                                 },
                             ),
-                            "ecu-reset": ECUResetPrimitive,
-                            "vin": VINPrimitive,
-                            "iocbi": IOCBIPrimitive,
-                            "ping": PingPrimitive,
-                            "rmba": RMBAPrimitive,
-                            "rtcl": RTCLPrimitive,
-                            "pdu": SendPDUPrimitive,
-                            "wmba": WMBAPrimitive,
-                            "wdbi": WriteByIdentifierPrimitive,
+                            "ecu-reset": lambda: commands.ECUResetPrimitive,
+                            "vin": lambda: commands.VINPrimitive,
+                            "iocbi": lambda: commands.IOCBIPrimitive,
+                            "ping": lambda: commands.PingPrimitive,
+                            "rmba": lambda: commands.RMBAPrimitive,
+                            "rtcl": lambda: commands.RTCLPrimitive,
+                            "pdu": lambda: commands.SendPDUPrimitive,
+                            "wmba": lambda: commands.WMBAPrimitive,
+                            "wdbi": lambda: commands.WriteByIdentifierPrimitive,
                         },
                     ),
                     "generic": CommandTree(
                         description="generic networks primitives",
-                        subtree={"pdu": GenericPDUPrimitive},
+                        subtree={"pdu": lambda: commands.GenericPDUPrimitive},
                     ),
                 },
             ),
@@ -117,29 +110,26 @@ class UDSPlugin(Plugin):
                     "uds": CommandTree(
                         description="Universal Diagnostic Services",
                         subtree={
-                            "memory": MemoryFunctionsScanner,
-                            "reset": ResetScanner,
-                            "dump-seeds": SASeedsDumper,
-                            "identifiers": ScanIdentifiers,
-                            "sessions": SessionsScanner,
-                            "services": ServicesScanner,
+                            "memory": lambda: commands.MemoryFunctionsScanner,
+                            "reset": lambda: commands.ResetScanner,
+                            "dump-seeds": lambda: commands.SASeedsDumper,
+                            "identifiers": lambda: commands.ScanIdentifiers,
+                            "sessions": lambda: commands.SessionsScanner,
+                            "services": lambda: commands.ServicesScanner,
                         },
                     )
                 },
             ),
             "script": CommandTree(
                 description="miscellaneous helper scripts",
-                subtree={"rerun": Rerunner},
+                subtree={"rerun": lambda: rerun.Rerunner},
             ),
         }
 
         if sys.platform.startswith("linux"):
-            from gallia.commands.discover.isotp import IsotpDiscoverer
-            from gallia.commands.fuzz.uds.pdu import PDUFuzzer
-
             tree["discover"].subtree.update(
                 {
-                    "isotp": IsotpDiscoverer,
+                    "isotp": lambda: commands.IsotpDiscoverer,
                 }
             )
 
@@ -150,7 +140,7 @@ class UDSPlugin(Plugin):
                         subtree={
                             "uds": CommandTree(
                                 description="Universal Diagnostic Services",
-                                subtree={"pdu": PDUFuzzer},
+                                subtree={"pdu": lambda: commands.PDUFuzzer},
                             )
                         },
                     ),
@@ -161,21 +151,19 @@ class UDSPlugin(Plugin):
                 {
                     "vecu": CommandTree(
                         description="spawn a virtual UDS ECU",
-                        subtree={"db": DbVirtualECU, "rng": RngVirtualECU},
+                        subtree={
+                            "db": lambda: commands.DbVirtualECU,
+                            "rng": lambda: commands.RngVirtualECU,
+                        },
                     ),
                 }
             )
 
         if sys.platform == "win32":
-            from gallia.commands.script.flexray import (
-                FRConfigDump,
-                FRDump,
-            )
-
             tree["script"].subtree.update(
                 {
-                    "fr-dump": FRDump,
-                    "fr-dump-config": FRConfigDump,
+                    "fr-dump": lambda: commands.FRDump,
+                    "fr-dump-config": lambda: commands.FRConfigDump,
                 }
             )
 

@@ -21,6 +21,15 @@ load "helpers"
 	rm_gallia_toml
 }
 
+@test "invoke gallia --check-plugins" {
+	run -0 gallia --check-plugins
+}
+
+@test "generate a config template with the UDS section" {
+	run -0 gallia --template
+	[[ "$output" == *"[gallia.uds]"* ]]
+}
+
 @test "invoke gallia -h" {
 	gallia -h
 }
