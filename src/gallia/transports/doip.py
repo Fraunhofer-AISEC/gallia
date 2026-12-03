@@ -516,10 +516,10 @@ class DoIPConnection:
         self.src_addr = src_addr
         self.protocol_version = protocol_version
         self.isolated_target_queues = isolated_target_queues
-        self._diagnostic_message_queues: dict[int, asyncio.Queue[DoIPDiagFrame]] = {
+        self._diagnostic_message_queues: dict[int, asyncio.Queue[DoIPDiagFrame | None]] = {
             0: asyncio.Queue()
         }
-        self._read_queue: asyncio.Queue[DoIPFrame] = asyncio.Queue()
+        self._read_queue: asyncio.Queue[DoIPFrame | None] = asyncio.Queue()
         self._read_task = asyncio.create_task(self._read_worker())
         self._read_task.add_done_callback(
             handle_task_error,
@@ -627,6 +627,14 @@ class DoIPConnection:
             self.reader.feed_eof()
             await self.close()
 
+    @staticmethod
+    async def _get[T](queue: asyncio.Queue[T | None]) -> T:
+        # close() puts None into the queues.
+        if (item := await queue.get()) is None:
+            queue.put_nowait(None)  # for the next reader
+            raise ConnectionError
+        return item
+
     async def get_next_non_diag_frame(self) -> DoIPFrame:
         """
         `get_next_non_diag_frame` gets the next available DoIP frame which is
@@ -637,7 +645,7 @@ class DoIPConnection:
         # the connection has been terminated.
         if self._is_closed:
             raise ConnectionError
-        return await self._read_queue.get()
+        return await self._get(self._read_queue)
 
     async def read_diag_request_raw(self, target_address: int) -> DoIPDiagFrame:
         """
@@ -655,10 +663,10 @@ class DoIPConnection:
                 await asyncio.sleep(0.1)
                 continue
 
-            (hdr, diag_message) = await self._diagnostic_message_queues[target_address].get()
+            (hdr, diag_message) = await self._get(self._diagnostic_message_queues[target_address])
 
         else:
-            (hdr, diag_message) = await self._diagnostic_message_queues[0].get()
+            (hdr, diag_message) = await self._get(self._diagnostic_message_queues[0])
 
         if target_address != 0 and (
             diag_message.SourceAddress != target_address
@@ -677,14 +685,15 @@ class DoIPConnection:
         _, payload = await self.read_diag_request_raw(target_address)
         return payload.UserData
 
-    async def _read_diagnostic_message_ack(self, request: DiagnosticMessage) -> None:
+    async def _read_diagnostic_message_ack(
+        self, request: DiagnosticMessage, unexpected_packets: list[DoIPFrame]
+    ) -> None:
         """
         This function reads a DoIP Diagnostic Message ACK that belongs to a
         certain request and logs a warning in case of mismatches.
-        Incorrect messages are re-added to the queue.
+        Incorrect messages are added to `unexpected_packets`.
         """
 
-        unexpected_packets: list[tuple[Any, Any]] = []
         while True:
             hdr, response = await self.get_next_non_diag_frame()
 
@@ -722,10 +731,6 @@ class DoIPConnection:
                 )
                 unexpected_packets.append((hdr, response))
                 continue
-
-            # Do not consume unexpected packets, but re-add them to the queue for other consumers
-            for item in unexpected_packets:
-                await self._read_queue.put(item)
 
             if isinstance(response, DiagnosticMessageNegativeAcknowledgement):
                 raise DiagnosticMessageNegativeAckError(response.ACKCode)
@@ -777,10 +782,11 @@ class DoIPConnection:
         async with self._write_mutex:
             await self.write_request_raw(hdr, payload)
 
+            unexpected_packets: list[DoIPFrame] = []
             # DiagnosticMessages triggers an ACK message of the DoIP node/gateway that needs to be handled
             try:
                 await asyncio.wait_for(
-                    self._read_diagnostic_message_ack(payload),
+                    self._read_diagnostic_message_ack(payload, unexpected_packets),
                     TimingAndCommunicationParameters.DiagnosticMessageMessageAckTimeout / 1000,
                 )
             except TimeoutError:
@@ -789,6 +795,10 @@ class DoIPConnection:
                 )
                 # While not receiving a DoIP ACK is a violation of the standard, we deliberately
                 # do not close the connection or raise a BrokenPipeError here, since it's not yet a problem
+            finally:
+                # Do not consume unexpected packets, but re-add them to the queue for other consumers
+                for item in unexpected_packets:
+                    self._read_queue.put_nowait(item)
 
     async def write_routing_activation_request(
         self,
@@ -838,6 +848,9 @@ class DoIPConnection:
             logger.debug("DoIP connection already closed!")
             return
         self._is_closed = True
+        self._read_queue.put_nowait(None)
+        for queue in self._diagnostic_message_queues.values():
+            queue.put_nowait(None)
         logger.debug("Cancelling read worker")
         self._read_task.cancel()
         self.writer.close()
@@ -889,7 +902,13 @@ class DoIPTransport(BaseTransport, scheme="doip"):
             src_addr,
             protocol_version=protocol_version,
         )
-        await conn.write_routing_activation_request(RoutingActivationRequestTypes(activation_type))
+        try:
+            await conn.write_routing_activation_request(
+                RoutingActivationRequestTypes(activation_type)
+            )
+        except BaseException:  # including the cancellation by a timeout
+            await conn.close()
+            raise
         return conn
 
     async def connect(
