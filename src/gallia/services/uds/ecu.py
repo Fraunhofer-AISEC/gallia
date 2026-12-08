@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import Enum
@@ -104,7 +104,21 @@ class ECU(UDSClient):
     async def properties(
         self, fresh: bool = False, config: UDSRequestConfig | None = None
     ) -> ECUProperties:
+        # You can use self._fetch_prop() to easily query properties and handle UDSExceptions, e.g.
+        #  session = await self._fetch_prop("session", self.read_session(config=config))
+
         return ECUProperties()
+
+    @staticmethod
+    async def _fetch_prop[T](name: str, coroutine: Coroutine[Any, Any, T]) -> T | None:
+        """Internal helper function to query multiple properties and gracefully handle UDSException."""
+        try:
+            return await coroutine
+        except UDSException as e:
+            logger.warning(
+                f"ECU property '{name}' not available: {getattr(coroutine, '__qualname__', repr(coroutine))} failed with {e!r}"
+            )
+            return None
 
     async def read_session(self, config: UDSRequestConfig | None = None) -> int:
         """Read out current session.
