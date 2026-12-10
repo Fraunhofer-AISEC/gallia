@@ -46,7 +46,7 @@ jobs:
 
     - name: Install Debian Dependencies
       run: |
-        apt-get update -y && apt-get install -y build-essential bats just python3 jq zstd curl
+        apt-get update -y && apt-get install -y build-essential bats just python3 jq zstd curl git
 
     - uses: ./.github/actions/setup
       with:

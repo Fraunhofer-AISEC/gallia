@@ -62,8 +62,10 @@ class AsyncScriptConfig(GalliaBaseModel, cli_group="generic", config_section="ga
 
     verbose: int = Field(
         0,
-        description="Increase verbosity of the console log (0: INFO, 1: DEBUG, 2: TRACE). If set to DEBUG/TRACE disables 'volatile-info', and if set to TRACE enables 'trace_log'.",
+        description="Increase verbosity of the console log: -v (1) for DEBUG, -vv (2) for TRACE. If set to DEBUG/TRACE disables 'volatile-info', and if set to TRACE enables 'trace_log'.",
         short="v",
+        argparse={"action": "count"},
+        ge=0,
     )
     volatile_info: bool = Field(
         True, description="Overwrite log lines with level info or lower in terminal output"
