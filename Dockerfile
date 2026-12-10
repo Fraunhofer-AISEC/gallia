@@ -6,7 +6,7 @@ FROM debian:stable
 
 LABEL org.opencontainers.image.authors="stefan.tatschner@aisec.fraunhofer.de"
 
-RUN DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y pipx
+RUN DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y git pipx
 
 WORKDIR /app/gallia
 COPY . .

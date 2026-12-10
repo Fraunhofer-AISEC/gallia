@@ -6,13 +6,14 @@ import argparse
 import asyncio
 import os
 import sys
-from collections.abc import Callable, Mapping, MutableMapping, Sequence
+import textwrap
+from collections.abc import Callable, Mapping, MutableMapping
 from importlib.metadata import version as meta_version
 from pprint import pprint
-from typing import Any, Never
+from typing import Any, Never, override
 
 import argcomplete
-from pydantic import Field, create_model
+from parsedantic import ArgumentParser, Command, Group
 
 from gallia import exitcodes
 from gallia.command import AsyncScript
@@ -21,70 +22,64 @@ from gallia.command.config import GalliaBaseModel
 from gallia.config import Config, load_config_file
 from gallia.log import Loglevel, setup_logging
 from gallia.plugins.plugin import CommandTree, load_commands, load_plugins
-from gallia.pydantic_argparse import ArgumentParser
-from gallia.pydantic_argparse import BaseCommand as PydanticBaseCommand
 
-defaults = dict[type, dict[str, Any]]
-_CLASS_ATTR = "_dynamic_gallia_command_class_reference"
-
-
-def _create_parser_from_command(
-    command: type[AsyncScript[Any]],
-    config: Config,
-    extra_defaults: defaults,
-    model_counter: int = 0,
-) -> tuple[type[PydanticBaseCommand], defaults, int]:
-    config_type = config_type_of(command)
-    config_attributes = config_type.attributes_from_config(config)
-
-    # it is necessary to create a submodel, because several commands can use the same config
-    # (e.g. of their base class if no additional arguments are required)
-    model_type = create_model(f"_dynamic_{config_type}_{model_counter}", __base__=config_type)
-    model_type._original_field_infos = config_type._original_field_infos  # type: ignore[attr-defined]
-    extra_defaults[model_type] = config_attributes
-
-    setattr(model_type, _CLASS_ATTR, command)
-
-    return model_type, extra_defaults, model_counter  # type: ignore[return-value]
+type _Node = (
+    Group[type[AsyncScript[Any]], AsyncScriptConfig]
+    | Command[type[AsyncScript[Any]], AsyncScriptConfig]
+)
 
 
-def _create_parser_from_tree(
-    command_tree: CommandTree, config: Config, extra_defaults: defaults, model_counter: int = 0
-) -> tuple[type[PydanticBaseCommand], defaults, int]:
-    model_name = f"_dynamic_gallia_hierarchy_model_{model_counter}"
-    args: dict[str, Any] = {}
+class HelpFormatter(argparse.HelpFormatter):
+    """Keeps explicit line breaks in help texts while still wrapping long lines."""
 
-    for key, value in command_tree.subtree.items():
-        model_counter += 1
+    # argparse offers no public hook for this; stdlib's RawTextHelpFormatter
+    # overrides the same two methods. @override lets the type checkers report
+    # their removal, test_help_formatter a change in how argparse uses them.
+    @override
+    def _fill_text(self, text: str, width: int, indent: str) -> str:
+        return "\n".join(_wrapper(width, indent).fill(line) for line in text.splitlines())
 
-        if isinstance(value, CommandTree):
-            model_type, extra_defaults, model_counter = _create_parser_from_tree(
-                value, config, extra_defaults, model_counter
-            )
-            description = value.description
-        else:
-            model_type, extra_defaults, model_counter = _create_parser_from_command(
-                value, config, extra_defaults, model_counter
-            )
-            description = value.SHORT_HELP
+    @override
+    def _split_lines(self, text: str, width: int) -> list[str]:
+        wrapper = _wrapper(width)
+        return [wrapped for line in text.splitlines() for wrapped in wrapper.wrap(line)]
 
-        args[key] = (model_type | None, Field(None, description=description))
 
-    return (
-        create_model(model_name, __base__=PydanticBaseCommand, **args),
-        extra_defaults,
-        model_counter,
+def _wrapper(width: int, indent: str = "") -> textwrap.TextWrapper:
+    # Keeps URLs intact, e.g. in epilogs.
+    return textwrap.TextWrapper(
+        width,
+        initial_indent=indent,
+        subsequent_indent=indent,
+        break_long_words=False,
+        break_on_hyphens=False,
     )
 
 
-# TODO: Move this function into some CLI library package.
+def _to_cli(command: CommandTree | type[AsyncScript[Any]], config: Config) -> _Node:
+    if isinstance(command, CommandTree):
+        return Group(
+            commands={name: _to_cli(sub, config) for name, sub in command.subtree.items()},
+            help=command.description,
+        )
+
+    config_type = config_type_of(command)
+    return Command(
+        model=config_type,
+        target=command,
+        help=command.SHORT_HELP,
+        epilog=command.EPILOG,
+        defaults=config_type.attributes_from_config(config),
+    )
+
+
 def create_parser(
     commands: type[AsyncScript[Any]] | MutableMapping[str, CommandTree | type[AsyncScript[Any]]],
-) -> ArgumentParser[PydanticBaseCommand]:
+) -> ArgumentParser[type[AsyncScript[Any]], AsyncScriptConfig]:
     """
     Creates an argument parser out of the given command hierarchy.
 
-    For accessing the command after parsing, see get_command().
+    `parse_typed_args()` of the parser returns the selected command and its config.
     See parse_and_run() for an easy-to-use one call alternative.
 
     :param commands: A hierarchy of commands.
@@ -92,35 +87,21 @@ def create_parser(
     """
 
     config, _ = load_config_file()
+    root = CommandTree("", subtree=commands) if isinstance(commands, MutableMapping) else commands
 
-    if isinstance(commands, MutableMapping):
-        command_tree = CommandTree("", subtree=commands)
-        model, extra_defaults, _ = _create_parser_from_tree(command_tree, config, {})
-    else:
-        model, extra_defaults, _ = _create_parser_from_command(commands, config, {})
-
-    return ArgumentParser(model=model, extra_defaults=extra_defaults)
+    return ArgumentParser(
+        _to_cli(root, config),
+        error_exit_code=exitcodes.USAGE,
+        formatter_class=HelpFormatter,
+    )
 
 
-def get_command(config: AsyncScriptConfig) -> AsyncScript[Any]:
-    """
-    Retrieve the command out of the config returned by an argument parser as created by create_parser().
-
-    :param config:
-    :return: The command initiated with the given config.
-    """
-    cmd: type[AsyncScript[Any]] = getattr(config, _CLASS_ATTR)
-
-    return cmd(config)
+# By the number of -v; further ones stay at the last level.
+_LOG_LEVELS = (Loglevel.INFO, Loglevel.DEBUG, Loglevel.TRACE)
 
 
 def _get_log_level(cli_level: int) -> Loglevel:
-    level = Loglevel.INFO
-    if cli_level == 1:
-        level = Loglevel.DEBUG
-    elif cli_level == 2:
-        level = Loglevel.TRACE
-    return level
+    return _LOG_LEVELS[min(cli_level, len(_LOG_LEVELS) - 1)]
 
 
 # TODO: Move this function into some CLI library package.
@@ -150,26 +131,7 @@ def parse_and_run(
 
     if top_level_options is not None:
         for name, (func, help_) in top_level_options.items():
-
-            class Action(argparse.Action):
-                cmd = staticmethod(func)
-
-                def __call__(
-                    self,
-                    parser: argparse.ArgumentParser,
-                    namespace: argparse.Namespace,
-                    values: str | Sequence[Any] | None,
-                    option_string: str | None = None,
-                ) -> None:
-                    self.cmd()
-                    sys.exit(exitcodes.OK)
-
-            parser.add_argument(
-                name,
-                nargs=0,
-                action=Action,
-                help=help_,
-            )
+            parser.add_exit_option(name, func=func, help=help_)
 
     if auto_complete:
         argcomplete.autocomplete(parser)
@@ -178,9 +140,7 @@ def parse_and_run(
         parser.print_help(sys.stderr)
         sys.exit(exitcodes.USAGE)
 
-    _, config = parser.parse_typed_args()
-
-    assert isinstance(config, AsyncScriptConfig)
+    command, config = parser.parse_typed_args()
 
     volatile_info = config.volatile_info
     if sys.stderr.isatty() is False:
@@ -194,7 +154,7 @@ def parse_and_run(
             logger_name="",  # Take over the root logger
         )
 
-    sys.exit(asyncio.run(get_command(config).entry_point()))
+    sys.exit(asyncio.run(command.target(config).entry_point()))
 
 
 def version() -> None:

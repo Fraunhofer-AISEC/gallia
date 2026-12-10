@@ -8,6 +8,7 @@ import tomllib
 import typing
 from abc import ABC
 from collections.abc import Callable
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from textwrap import wrap
@@ -15,17 +16,16 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
-    Unpack,
     get_args,
 )
 
-from pydantic import BeforeValidator, PlainSerializer
-from pydantic.fields import _FromFieldInfoInputs
+import parsedantic
+from parsedantic import Arg, ArgModel, field_marker, marker_of
+from pydantic import BeforeValidator, ConfigDict, PlainSerializer
+from pydantic.fields import FieldInfo
 from pydantic_core import PydanticUndefined
 
 from gallia.config import Config
-from gallia.pydantic_argparse import BaseCommand
-from gallia.pydantic_argparse.utils.field import ArgFieldInfo
 from gallia.utils import unravel, unravel_2d
 
 
@@ -212,50 +212,11 @@ else:
     """
 
 
-class ConfigArgFieldInfo(ArgFieldInfo):  # type: ignore[misc]
-    def __init__(
-        self,
-        default: Any,
-        positional: bool,
-        short: str | None,
-        metavar: str | None,
-        cli_group: str | None,
-        const: Any,
-        hidden: bool,
-        config_section: str | None,
-        **kwargs: Unpack[_FromFieldInfoInputs],
-    ):
-        """
-        Creates a new ConfigArgFieldInfo.
+@dataclass(frozen=True, slots=True)
+class ConfigOption:
+    """Field metadata marking a field as config file option; `None` means the section of the declaring class."""
 
-        This is a special variant of pydantic's FieldInfo, which adds several arguments,
-        mainly related to CLI arguments and config sections.
-        For general usage and details on the generic parameters see https://docs.pydantic.dev/latest/concepts/fields.
-        Just as with pydantic's FieldInfo, this should usually not be called directly.
-        Instead use the Field() function of this module.
-
-        :param default: The default value, if non is given explicitly.
-        :param positional: Specifies, if the argument is shown as positional, as opposed to optional (default), on the CLI.
-        :param short: An optional alternative name for the CLI, which is auto-prefixed with "-".
-        :param metavar: The type hint which is shown on the CLI for an argument. If none is specified, it is automatically inferred from its type.
-        :param cli_group: The group in the CLI under which the argument is listed. If none is specified, it is automatically set to the CLI group of the config class to which this argument belongs.
-        :param const: Specifies, a default value, if the argument is set with no explicit value.
-        :param hidden: Specifies, that the argument is part of neither the CLI nor the config file.
-        :param config_section: Specifies the config section under which the argument is listed. If none is specified, it is automatically set to the config section of the config class to which this argument belongs.
-        :param kwargs: Generic pydantic Field() arguments (see https://docs.pydantic.dev/latest/api/fields/#pydantic.fields.FieldInfo).
-        """
-        super().__init__(
-            default=default,
-            positional=positional,
-            short=short,
-            metavar=metavar,
-            cli_group=cli_group,
-            const=const,
-            hidden=hidden,
-            **kwargs,
-        )
-
-        self.config_section = config_section
+    section: str | None = None
 
 
 def Field(
@@ -267,14 +228,12 @@ def Field(
     const: Any = PydanticUndefined,
     hidden: bool = False,
     config_section: str | None = None,
-    **kwargs: Unpack[_FromFieldInfoInputs],
+    *,
+    description: str | None = None,
+    **kwargs: Any,
 ) -> Any:
     """
-    Creates a new ConfigArgFieldInfo.
-
-    This is a special variant of pydantic's Field() function, which adds several arguments,
-    mainly related to CLI arguments and config sections.
-    For general usage and details on the generic parameters see https://docs.pydantic.dev/latest/concepts/fields.
+    Creates a pydantic field, which is both a CLI argument and a config file option.
 
     :param default: The default value, if non is given explicitly.
     :param positional: Specifies, if the argument is shown as positional, as opposed to optional (default), on the CLI.
@@ -284,15 +243,25 @@ def Field(
     :param const: Specifies, a default value, if the argument is set with no explicit value.
     :param hidden: Specifies, that the argument is part of neither the CLI nor the config file.
     :param config_section: Specifies the config section under which the argument is listed. If none is specified, it is automatically set to the config section of the config class to which this argument belongs.
+    :param description: The help text of the argument and the comment of the config option.
     :param kwargs: Generic pydantic Field() arguments (see https://docs.pydantic.dev/latest/api/fields/#pydantic.fields.Field).
-    :return: A ConfigArgFieldInfo.
     """
-    return ConfigArgFieldInfo(
-        default, positional, short, metavar, cli_group, const, hidden, config_section, **kwargs
+    info: FieldInfo = parsedantic.Field(
+        default,
+        description=description,
+        positional=positional,
+        short=short,
+        metavar=metavar,
+        group=cli_group,
+        const=const,
+        hidden=hidden,
+        **kwargs,
     )
+    info.metadata.append(ConfigOption(config_section))
+    return info
 
 
-class GalliaBaseModel(BaseCommand, ABC):
+class GalliaBaseModel(ArgModel, ABC):
     """
     Base class for config classes for commands.
 
@@ -304,6 +273,10 @@ class GalliaBaseModel(BaseCommand, ABC):
         hidden=True,
         description="This allows to initialize parts or all of the fields safely. Required args may be specified explicitly to please the linter",
     )
+    # Only the config of the selected command gets validated; building the
+    # schemas of all others up front would slow down every CLI invocation.
+    model_config = ConfigDict(defer_build=True)
+
     _cli_group: str | None = None
     _config_section: str | None = None
     __config_registry: dict[str, tuple[str, Any]] = {}
@@ -328,44 +301,42 @@ class GalliaBaseModel(BaseCommand, ABC):
         config_section: str | None = None,
         **kwargs: Any,
     ) -> None:
-        super().__init_subclass__(**kwargs)
+        super().__init_subclass__(cli_group=cli_group, **kwargs)
 
         cls._config_section = config_section
         cls._cli_group = cli_group
 
         for attribute, info in vars(cls).items():
+            if not isinstance(info, FieldInfo) or (option := marker_of(info, ConfigOption)) is None:
+                continue
+
             # Attribute specific annotation takes precedence
-            if isinstance(info, ArgFieldInfo) and info.group is None:
-                info.group = cli_group
+            if option.section is None:
+                option = ConfigOption(config_section)
+                info.metadata[:] = [m for m in info.metadata if not isinstance(m, ConfigOption)]
+                info.metadata.append(option)
 
-            if isinstance(info, ConfigArgFieldInfo):
-                # Attribute specific annotation takes precedence
-                if info.config_section is None:
-                    info.config_section = config_section
+            # Add config to registry
+            if option.section is not None and not ((arg := marker_of(info, Arg)) and arg.hidden):
+                config_attribute = (
+                    f"{option.section}.{attribute}" if option.section != "" else attribute
+                )
+                description = "" if info.description is None else info.description
 
-                # Add config to registry
-                if info.config_section is not None and info.hidden is False:
-                    config_attribute = (
-                        f"{info.config_section}.{attribute}"
-                        if info.config_section != ""
-                        else attribute
-                    )
-                    description = "" if info.description is None else info.description
-
-                    # TODO: Private attributes are write protected and throw a TypeError
-                    # This is a quick hack to make it work nonetheless
-                    try:
-                        GalliaBaseModel.__config_registry[config_attribute] = (
-                            description,
-                            info.default,
-                        )
-                    except TypeError:
-                        GalliaBaseModel.__config_registry = {}
-
+                # TODO: Private attributes are write protected and throw a TypeError
+                # This is a quick hack to make it work nonetheless
+                try:
                     GalliaBaseModel.__config_registry[config_attribute] = (
                         description,
                         info.default,
                     )
+                except TypeError:
+                    GalliaBaseModel.__config_registry = {}
+
+                GalliaBaseModel.__config_registry[config_attribute] = (
+                    description,
+                    info.default,
+                )
 
     @classmethod
     def create_template(cls, default_values: Config | None = None) -> str:
@@ -428,14 +399,15 @@ class GalliaBaseModel(BaseCommand, ABC):
     def attributes_from_config(cls, config: Config, source: str = "config file") -> dict[str, Any]:
         result = {}
 
-        if (original_infos := cls._original_field_infos) is not None:
-            for name, info in original_infos.items():
-                if isinstance(info, ConfigArgFieldInfo):
-                    config_attribute = (
-                        f"{info.config_section}.{name}" if info.config_section else name
-                    )
+        for name in cls.model_fields:
+            if (found := field_marker(cls, name, ConfigOption)) is None:
+                continue
 
-                    if (value := config.get_value(config_attribute)) is not None:
-                        result[name] = (f"{source} ({info.config_section}:{name})", value)
+            _, option = found
+
+            config_attribute = f"{option.section}.{name}" if option.section else name
+
+            if (value := config.get_value(config_attribute)) is not None:
+                result[name] = (f"{source} ({option.section}:{name})", value)
 
         return result

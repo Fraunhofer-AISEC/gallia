@@ -33,6 +33,7 @@ dependencies = [
     "argcomplete >=2,<4",
     "platformdirs >=2.6,<5.0",
     "pydantic >=2.14,<3.0",
+    "parsedantic >=0.1,<0.2",
     "zstandard >=0.19; python_version < '3.14'",
     "wcwidth>=0.3.0",
 ]
@@ -64,6 +65,9 @@ dev = [
 Documentation = "https://github.com/Fraunhofer-AISEC/gallia"
 Repository = "https://github.com/Fraunhofer-AISEC/gallia"
 "Bug Tracker" = "https://github.com/Fraunhofer-AISEC/gallia/issues"
+
+[tool.uv.sources]
+parsedantic = { git = "https://github.com/rumpelsepp/parsedantic", rev = "c4e081adf7bc2c4d71004f4bed7bde0eb083379a" }
 
 [tool.mypy]
 strict = true
@@ -128,11 +132,6 @@ ignore = [
     "RUF012",   # Mutable default value for class attribute
     "SIM102",   # Use a single `if` statement instead of nested `if` statements
 ]
-
-# pydantic declares FieldInfo as final; ArgFieldInfo extends it on purpose.
-[[tool.ty.overrides]]
-include = ["src/gallia/pydantic_argparse/utils/field.py"]
-rules = { subclass-of-final-class = "ignore" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests/pytest"]

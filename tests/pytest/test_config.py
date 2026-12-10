@@ -10,7 +10,8 @@ from pathlib import Path
 import platformdirs
 import pytest
 
-from gallia.config import get_config_dirs, load_config_file
+from gallia.command.config import Field, GalliaBaseModel
+from gallia.config import Config, get_config_dirs, load_config_file
 
 
 def init_repository(path: Path) -> None:
@@ -102,3 +103,16 @@ baz = fiz
 
     with pytest.raises(ValueError):
         load_config_file(config_file)
+
+
+def test_attributes_from_config_redeclared_field() -> None:
+    class Parent(GalliaBaseModel, config_section="test-redeclared"):
+        n: int = Field(1, description="a number")
+
+    class Child(Parent):
+        n: int = 2
+
+    config = Config({"test-redeclared": {"n": 5}})
+    expected = {"n": ("config file (test-redeclared:n)", 5)}
+    assert Parent.attributes_from_config(config) == expected
+    assert Child.attributes_from_config(config) == expected
