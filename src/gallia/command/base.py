@@ -2,24 +2,26 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
+__lazy_modules__ = {"gallia.db"}
+
 import asyncio
 import dataclasses
 import json
 import os
 import signal
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import MutableMapping
 from datetime import UTC, datetime
 from enum import Enum, unique
 from logging import WARNING
 from pathlib import Path
-from typing import Any, cast, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 from pydantic import ConfigDict
 
 from gallia import exitcodes
 from gallia.command.config import Field, GalliaBaseModel
-from gallia.db.handler import DBHandler
 from gallia.log import (
     Loglevel,
     _ZstdFileHandler,
@@ -29,6 +31,13 @@ from gallia.log import (
     tz,
 )
 from gallia.utils import camel_to_snake
+
+if TYPE_CHECKING or sys.version_info >= (3, 15):
+    from gallia.db import handler
+else:
+    from gallia._lazy import lazy_module
+
+    handler = lazy_module("gallia.db.handler")
 
 
 @unique
@@ -124,7 +133,7 @@ class AsyncScript[ConfigT: AsyncScriptConfig](ABC):
             end_time="",
             config=json.loads(config.model_dump_json()),
         )
-        self.db_handler: DBHandler | None = None
+        self.db_handler: handler.DBHandler | None = None
         self.log_file_handlers = []
 
     async def setup(self) -> None:
@@ -147,7 +156,7 @@ class AsyncScript[ConfigT: AsyncScriptConfig](ABC):
         return exitcodes.OK
 
     async def _db_connect_and_insert_run_meta(self, db_path: Path) -> None:
-        self.db_handler = DBHandler(db_path)
+        self.db_handler = handler.DBHandler(db_path)
         await self.db_handler.connect()
 
         await self.db_handler.insert_run_meta(
