@@ -95,7 +95,7 @@ class HSFZConnection:
         self.src_addr = src_addr
         self.dst_addr = dst_addr
         self.ack_timeout = ack_timeout
-        self._read_queue: asyncio.Queue[HSFZDiagFrame | int] = asyncio.Queue()
+        self._read_queue: asyncio.Queue[HSFZDiagFrame | int | None] = asyncio.Queue()
         self._read_task = asyncio.create_task(self._read_worker())
         self._read_task.add_done_callback(
             handle_task_error,
@@ -194,6 +194,9 @@ class HSFZConnection:
             logger.debug(f"read worker received EOF: {e}")
         except Exception as e:
             logger.critical(f"read worker died: {e}")
+        finally:
+            # Wake up everyone who is still waiting for frames.
+            self._read_queue.put_nowait(None)
 
     async def _unpack_frame(self, frame: HSFZDiagFrame | int) -> HSFZDiagFrame:
         # I little hack, but it is either a tuple or an int….
@@ -213,59 +216,71 @@ class HSFZConnection:
             else:
                 raise RuntimeError("connection already closed")
 
-        return await self._read_queue.get()
+        if (frame := await self._read_queue.get()) is None:
+            # There might be other readers waiting on this queue.
+            self._read_queue.put_nowait(None)
+            raise ConnectionError("HSFZ connection is closed")
+        return frame
+
+    def _requeue(self, frames: list[HSFZDiagFrame | int | None]) -> None:
+        # We do not want to consume packets that we were not expecting; add them to
+        # the queue again. They arrived first, thus they go in front of all others.
+        if not frames:
+            return
+        while not self._read_queue.empty():
+            frames.append(self._read_queue.get_nowait())
+        for frame in frames:
+            self._read_queue.put_nowait(frame)
 
     async def read_diag_request(self) -> bytes:
-        unexpected_packets = []
-        while True:
-            hdr, req_hdr, data = await self._unpack_frame(await self.read_frame())
-            if hdr.CWord != HSFZStatus.Data:
-                logger.warning(
-                    f"expected HSFZ data, instead got: {HSFZStatus(hdr.CWord).name} with payload {data.hex()}"
-                )
-                unexpected_packets.append((hdr, req_hdr, data))
-                continue
-            if req_hdr.src_addr != self.dst_addr or req_hdr.dst_addr != self.src_addr:
-                logger.warning(
-                    f"HSFZ Data has unexpected addresses (src:dst); should be {self.dst_addr:#04x}:{self.src_addr:#04x}, but is {req_hdr.src_addr:#04x}:{req_hdr.dst_addr:#04x}"
-                )
-                unexpected_packets.append((hdr, req_hdr, data))
-                continue
+        unexpected_packets: list[HSFZDiagFrame | int | None] = []
+        try:
+            while True:
+                hdr, req_hdr, data = await self._unpack_frame(await self.read_frame())
+                if hdr.CWord != HSFZStatus.Data:
+                    logger.warning(
+                        f"expected HSFZ data, instead got: {HSFZStatus(hdr.CWord).name} with payload {data.hex()}"
+                    )
+                    unexpected_packets.append((hdr, req_hdr, data))
+                    continue
+                if req_hdr.src_addr != self.dst_addr or req_hdr.dst_addr != self.src_addr:
+                    logger.warning(
+                        f"HSFZ Data has unexpected addresses (src:dst); should be {self.dst_addr:#04x}:{self.src_addr:#04x}, but is {req_hdr.src_addr:#04x}:{req_hdr.dst_addr:#04x}"
+                    )
+                    unexpected_packets.append((hdr, req_hdr, data))
+                    continue
 
-            # We do not want to consume packets that we were not expecting; add them to queue again
-            for item in unexpected_packets:
-                await self._read_queue.put(item)
-
-            return data
+                return data
+        finally:
+            self._requeue(unexpected_packets)
 
     async def _read_ack(self, prev_data: bytes) -> None:
-        unexpected_packets = []
-        while True:
-            hdr, req_hdr, data = await self._unpack_frame(await self.read_frame())
-            if hdr.CWord != HSFZStatus.Ack:
-                logger.warning(
-                    f"expected HSFZ Ack for {prev_data.hex()}, instead got: {HSFZStatus(hdr.CWord).name} with payload {data.hex()}"
-                )
-                unexpected_packets.append((hdr, req_hdr, data))
-                continue
-            if req_hdr.src_addr != self.src_addr or req_hdr.dst_addr != self.dst_addr:
-                logger.warning(
-                    f"HSFZ Ack has unexpected addresses (src:dst); should be {self.src_addr:#04x}:{self.dst_addr:#04x}, but is {req_hdr.src_addr:#04x}:{req_hdr.dst_addr:#04x}"
-                )
-                unexpected_packets.append((hdr, req_hdr, data))
-                continue
-            if prev_data[:5] != data:
-                logger.warning(
-                    f"HSFZ Ack has unexpected data of {data.hex()}, should be {prev_data[:5].hex()}"
-                )
-                unexpected_packets.append((hdr, req_hdr, data))
-                continue
+        unexpected_packets: list[HSFZDiagFrame | int | None] = []
+        try:
+            while True:
+                hdr, req_hdr, data = await self._unpack_frame(await self.read_frame())
+                if hdr.CWord != HSFZStatus.Ack:
+                    logger.warning(
+                        f"expected HSFZ Ack for {prev_data.hex()}, instead got: {HSFZStatus(hdr.CWord).name} with payload {data.hex()}"
+                    )
+                    unexpected_packets.append((hdr, req_hdr, data))
+                    continue
+                if req_hdr.src_addr != self.src_addr or req_hdr.dst_addr != self.dst_addr:
+                    logger.warning(
+                        f"HSFZ Ack has unexpected addresses (src:dst); should be {self.src_addr:#04x}:{self.dst_addr:#04x}, but is {req_hdr.src_addr:#04x}:{req_hdr.dst_addr:#04x}"
+                    )
+                    unexpected_packets.append((hdr, req_hdr, data))
+                    continue
+                if prev_data[:5] != data:
+                    logger.warning(
+                        f"HSFZ Ack has unexpected data of {data.hex()}, should be {prev_data[:5].hex()}"
+                    )
+                    unexpected_packets.append((hdr, req_hdr, data))
+                    continue
 
-            # We do not want to consume packets that we were not expecting; add them to queue again
-            for item in unexpected_packets:
-                await self._read_queue.put(item)
-
-            return
+                return
+        finally:
+            self._requeue(unexpected_packets)
 
     async def write_diag_request_raw(
         self,
@@ -305,7 +320,10 @@ class HSFZConnection:
         self._closed = True
         self._read_task.cancel()
         self.writer.close()
-        await self.writer.wait_closed()
+        try:
+            await self.writer.wait_closed()
+        except ConnectionError as e:
+            logger.debug(f"connection was already lost: {e!r}")
 
 
 class HSFZConfig(BaseModel):

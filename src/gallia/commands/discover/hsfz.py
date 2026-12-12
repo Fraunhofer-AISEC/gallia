@@ -8,6 +8,7 @@ from gallia.command import AsyncScript
 from gallia.command.base import AsyncScriptConfig
 from gallia.command.config import AutoInt, Field
 from gallia.log import get_logger
+from gallia.services.uds.core.exception import IllegalResponse
 from gallia.services.uds.core.service import (
     DiagnosticSessionControlRequest,
     DiagnosticSessionControlResponse,
@@ -46,11 +47,15 @@ class HSFZDiscoverer(AsyncScript[HSFZDiscovererConfig]):
         while True:
             try:
                 raw_resp = await asyncio.wait_for(conn.read_diag_request(), timeout)
-            except TimeoutError:
+            except (TimeoutError, ConnectionError):
                 return result
 
-            resp = DiagnosticSessionControlResponse.parse_static(raw_resp)
-            raise_for_mismatch(req, resp)
+            try:
+                resp = DiagnosticSessionControlResponse.parse_static(raw_resp)
+                raise_for_mismatch(req, resp)
+            except (ValueError, IllegalResponse) as e:
+                logger.warning(f"ignoring unexpected response {raw_resp.hex()}: {e!r}")
+                continue
             result = True
 
     async def probe(
@@ -98,7 +103,7 @@ class HSFZDiscoverer(AsyncScript[HSFZDiscovererConfig]):
 
         found = []
         gen = (
-            range(self.config.stop + 1, self.config.start)
+            range(self.config.stop, self.config.start - 1, -1)
             if self.config.reversed
             else range(self.config.start, self.config.stop + 1)
         )
