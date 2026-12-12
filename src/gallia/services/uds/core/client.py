@@ -63,6 +63,21 @@ class UDSClient:
             timeout = self.timeout
         return await self.transport.read(timeout, tags)
 
+    async def _handle_connection_loss(
+        self, request: service.UDSRequest, e: ConnectionError, wait_time: float | None
+    ) -> MissingResponse:
+        """Reconnects after `wait_time` if there are retries left (i.e. not `None`)."""
+        logger.warning(f"{request} failed with: {e!r}")
+        exception = MissingResponse(request, str(e))
+        # Explicitly set __cause__ such that higher levels might react, e.g. wait_for_ecu()
+        # Basically equal to "raise exception from e"
+        exception.__cause__ = e
+        if wait_time is not None:
+            logger.info(f"Sleeping for {wait_time}s before attempting to reconnect")
+            await asyncio.sleep(wait_time)
+            await self.reconnect_unsafe()
+        return exception
+
     async def request_unsafe(
         self, request: service.UDSRequest, config: UDSRequestConfig | None = None
     ) -> service.UDSResponse:
@@ -95,15 +110,9 @@ class UDSClient:
                     await asyncio.sleep(wait_time)
                 continue
             except ConnectionError as e:
-                logger.warning(f"{request} failed with: {e!r}")
-                last_exception = MissingResponse(request, str(e))
-                # Explicitly set __cause__ such that higher levels might react, e.g. wait_for_ecu()
-                # Basically equal to "raise last_exception from e"
-                last_exception.__cause__ = e
-                if i < max_retry:
-                    logger.info(f"Sleeping for {wait_time}s before attempting to reconnect")
-                    await asyncio.sleep(wait_time)
-                    await self.reconnect_unsafe()
+                last_exception = await self._handle_connection_loss(
+                    request, e, wait_time if i < max_retry else None
+                )
                 continue
 
             logger.debug(raw_resp.hex(), extra={"tags": ["read", "uds"] + tags})
@@ -143,6 +152,13 @@ class UDSClient:
                         last_exception = MissingResponse(request, str(e))
                         break
                     continue
+                except ConnectionError as e:
+                    # The announced response will never arrive on the lost
+                    # connection, so stop waiting and retry the whole request.
+                    last_exception = await self._handle_connection_loss(
+                        request, e, wait_time if i < max_retry else None
+                    )
+                    break
                 resp = parse_pdu(raw_resp, request)
                 n_timeout = 0  # Only raise errors for consecutive timeouts
                 n_pending += 1
