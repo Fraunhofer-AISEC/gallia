@@ -1132,7 +1132,7 @@ class ControlDTCSettingRequest(
     @property
     def pdu(self) -> bytes:
         return (
-            pack("!BB", self.SERVICE_ID, self.dtc_setting_type)
+            pack("!BB", self.SERVICE_ID, self.sub_function_with_suppress_response_bit)
             + self.dtc_setting_control_option_record
         )
 
@@ -1829,16 +1829,16 @@ class ClearDynamicallyDefinedDataIdentifierRequest(
     def pdu(self) -> bytes:
         if self.dynamically_defined_data_identifier is None:
             return pack(
+                "!BB",
+                self.SERVICE_ID,
+                self.sub_function_with_suppress_response_bit,
+            )
+        else:
+            return pack(
                 "!BBH",
                 self.SERVICE_ID,
                 self.sub_function_with_suppress_response_bit,
                 self.dynamically_defined_data_identifier,
-            )
-        else:
-            return pack(
-                "!BB",
-                self.SERVICE_ID,
-                self.sub_function_with_suppress_response_bit,
             )
 
     @classmethod
@@ -1848,7 +1848,7 @@ class ClearDynamicallyDefinedDataIdentifierRequest(
         if len(pdu) > 2:
             dynamically_defined_data_identifier = int.from_bytes(pdu[2:])
 
-        return cls(dynamically_defined_data_identifier)
+        return cls(dynamically_defined_data_identifier, cls.suppress_response_set(pdu))
 
 
 class DynamicallyDefineDataIdentifier(
@@ -2324,7 +2324,7 @@ class _ReadDTCType6Request(
 
     @property
     def pdu(self) -> bytes:
-        return pack("!BBB", self.SERVICE_ID, self.sub_function_with_suppress_response_bit)
+        return pack("!BB", self.SERVICE_ID, self.sub_function_with_suppress_response_bit)
 
     @classmethod
     def _from_pdu(cls, pdu: bytes) -> Self:
@@ -2532,7 +2532,7 @@ class ReportSupportedDTCRequest(
     minimal_length=2,
     maximal_length=2,
 ):
-    def __init__(self, dtc_status_mask: int, suppress_response: bool = False) -> None:
+    def __init__(self, suppress_response: bool = False) -> None:
         """Read the supported DTCs from the UDS server.
         This is an implementation of the UDS request for the
         reportSupportedDTC sub-function of the service ReadDTCInformation (0x19).
@@ -2561,7 +2561,7 @@ class ReportFirstTestFailedDTCRequest(
     minimal_length=2,
     maximal_length=2,
 ):
-    def __init__(self, dtc_status_mask: int, suppress_response: bool = False) -> None:
+    def __init__(self, suppress_response: bool = False) -> None:
         """Read the first failed DTC since last clearance from the UDS server.
         This is an implementation of the UDS request for the
         reportFirstTestFailedDTC sub-function of the service ReadDTCInformation (0x19).
@@ -2590,7 +2590,7 @@ class ReportFirstConfirmedDTCRequest(
     minimal_length=2,
     maximal_length=2,
 ):
-    def __init__(self, dtc_status_mask: int, suppress_response: bool = False) -> None:
+    def __init__(self, suppress_response: bool = False) -> None:
         """Read the first confirmed DTC since last clearance from the UDS server.
         This is an implementation of the UDS request for the
         reportFirstConfirmedDTC sub-function of the service ReadDTCInformation (0x19).
@@ -2619,7 +2619,7 @@ class ReportMostRecentFirstTestFailedDTCRequest(
     minimal_length=2,
     maximal_length=2,
 ):
-    def __init__(self, dtc_status_mask: int, suppress_response: bool = False) -> None:
+    def __init__(self, suppress_response: bool = False) -> None:
         """Read the most recent failed DTC since last clearance from the UDS server.
         This is an implementation of the UDS request for the
         reportMostRecentTestFailedDTC sub-function of the service ReadDTCInformation (0x19).
@@ -2648,7 +2648,7 @@ class ReportMostRecentConfirmedDTCRequest(
     minimal_length=2,
     maximal_length=2,
 ):
-    def __init__(self, dtc_status_mask: int, suppress_response: bool = False) -> None:
+    def __init__(self, suppress_response: bool = False) -> None:
         """Read the most recent confirmed DTC since last clearance from the UDS server.
         This is an implementation of the UDS request for the
         reportMostRecentConfirmedDTC sub-function of the service ReadDTCInformation (0x19).
@@ -2677,7 +2677,7 @@ class ReportDTCWithPermanentStatusRequest(
     minimal_length=2,
     maximal_length=2,
 ):
-    def __init__(self, dtc_status_mask: int, suppress_response: bool = False) -> None:
+    def __init__(self, suppress_response: bool = False) -> None:
         """Read the DTCs with permanent status from the UDS server.
         This is an implementation of the UDS request for the
         reportDTCWithPermanentStatus sub-function of the service ReadDTCInformation (0x19).
@@ -2721,7 +2721,7 @@ class ReportDTCExtDataRecordByDTCNumberResponse(
         self.dtc_ext_data_records = dtc_ext_data_records
 
     def dtc_and_status_record_bytes(self) -> bytes:
-        return self.dtc_and_status_record[0].to_bytes(1) + self.dtc_and_status_record[1].to_bytes(3)
+        return self.dtc_and_status_record[0].to_bytes(3) + self.dtc_and_status_record[1].to_bytes(1)
 
     @property
     def pdu(self) -> bytes:
@@ -2738,9 +2738,9 @@ class ReportDTCExtDataRecordByDTCNumberResponse(
     @classmethod
     def _from_pdu(cls, pdu: bytes) -> Self:
         dtc_and_status_record = pdu[2:6]
-        dtc_ext_data_record_number = pdu[6]
-        dtc_ext_data_record = pdu[7:]
-        return cls(dtc_and_status_record, {dtc_ext_data_record_number: dtc_ext_data_record})
+        # The records are missing if the server has no extended data for this DTC.
+        dtc_ext_data_records = {pdu[6]: pdu[7:]} if len(pdu) > 6 else {}
+        return cls(dtc_and_status_record, dtc_ext_data_records)
 
 
 class ReportDTCExtDataRecordByDTCNumberRequest(
@@ -3103,7 +3103,7 @@ class FreezeCurrentStateResponse(
         )
 
     def matches(self, request: UDSRequest) -> bool:
-        return super().matches(request) and isinstance(request, FreezeCurrentStateResponse)
+        return super().matches(request) and isinstance(request, FreezeCurrentStateRequest)
 
 
 class FreezeCurrentStateRequest(
