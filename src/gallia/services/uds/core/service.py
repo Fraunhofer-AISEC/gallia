@@ -1472,6 +1472,9 @@ class _DynamicallyDefineDataIdentifierResponse(
         dynamically_defined_data_identifier: int | None = None
 
         if len(pdu) > 2:
+            if len(pdu) != 4:
+                raise ValueError("The dynamically defined data identifier is truncated")
+
             dynamically_defined_data_identifier = int.from_bytes(pdu[2:])
 
         return cls(dynamically_defined_data_identifier)
@@ -1480,6 +1483,8 @@ class _DynamicallyDefineDataIdentifierResponse(
         return (
             isinstance(request, _DynamicallyDefineDataIdentifierRequest)
             and self.sub_function == request.sub_function
+            and self.dynamically_defined_data_identifier
+            == request.dynamically_defined_data_identifier
         )
 
 
@@ -1846,6 +1851,9 @@ class ClearDynamicallyDefinedDataIdentifierRequest(
         dynamically_defined_data_identifier: int | None = None
 
         if len(pdu) > 2:
+            if len(pdu) != 4:
+                raise ValueError("The dynamically defined data identifier is truncated")
+
             dynamically_defined_data_identifier = int.from_bytes(pdu[2:])
 
         return cls(dynamically_defined_data_identifier, cls.suppress_response_set(pdu))
@@ -2741,6 +2749,12 @@ class ReportDTCExtDataRecordByDTCNumberResponse(
         # The records are missing if the server has no extended data for this DTC.
         dtc_ext_data_records = {pdu[6]: pdu[7:]} if len(pdu) > 6 else {}
         return cls(dtc_and_status_record, dtc_ext_data_records)
+
+    def matches(self, request: UDSRequest) -> bool:
+        return (
+            isinstance(request, ReportDTCExtDataRecordByDTCNumberRequest)
+            and self.dtc_and_status_record[0] == request.dtc_mask_record
+        )
 
 
 class ReportDTCExtDataRecordByDTCNumberRequest(
