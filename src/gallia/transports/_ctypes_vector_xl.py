@@ -5,26 +5,17 @@
 # Most of this file is copied from the C header file.
 
 import ctypes
-import ctypes.util
-import os
-import platform
 import sys
 from enum import IntEnum, IntFlag
 
 assert sys.platform == "win32", "unsupported platform"
 
+from gallia.transports._vxlapi import DLL_NAME, DLL_PATH
 
-# Configures the behaviour of ctypes.util.find_library().
-if "GALLIA_VXLAPI_PATH" in os.environ:
-    gallia_setting = os.environ["GALLIA_VXLAPI_PATH"]
-    os.environ["PATH"] = os.path.dirname(gallia_setting) + os.pathsep + os.environ["PATH"]  # noqa: PTH120
-
-
-DLL_NAME = "vxlapi64" if platform.architecture()[0] == "64bit" else "vxlapi"
-if dll_path := ctypes.util.find_library(DLL_NAME):
-    _xlapi_dll = ctypes.windll.LoadLibrary(dll_path)
-else:
+if DLL_PATH is None:
     raise FileNotFoundError(f"Vector XL library not found: {DLL_NAME}")
+
+_xlapi_dll = ctypes.windll.LoadLibrary(DLL_PATH)
 
 
 XLuint64 = ctypes.c_int64
