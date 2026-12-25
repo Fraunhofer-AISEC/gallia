@@ -49,9 +49,13 @@ if sys.platform.startswith("linux"):
 
 
 if sys.platform == "win32":
-    from gallia.transports.flexray_vector import FlexRayTPLegacyTransport, RawFlexRayTransport
+    from gallia.transports._vxlapi import DLL_PATH
 
-    registry.append(RawFlexRayTransport)
-    registry.append(FlexRayTPLegacyTransport)
+    # FlexRay requires the Vector XL library.
+    if DLL_PATH is not None:
+        from gallia.transports.flexray_vector import FlexRayTPLegacyTransport, RawFlexRayTransport
 
-    __all__ += ["FlexRayTPLegacyTransport", "FlexRayTPTransport"]
+        registry.append(RawFlexRayTransport)
+        registry.append(FlexRayTPLegacyTransport)
+
+        __all__ += ["FlexRayTPLegacyTransport", "RawFlexRayTransport"]

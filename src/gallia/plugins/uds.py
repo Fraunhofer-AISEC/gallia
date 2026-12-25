@@ -167,16 +167,20 @@ class UDSPlugin(Plugin):
             )
 
         if sys.platform == "win32":
-            from gallia.commands.script.flexray import (
-                FRConfigDump,
-                FRDump,
-            )
+            from gallia.transports._vxlapi import DLL_PATH
 
-            tree["script"].subtree.update(
-                {
-                    "fr-dump": FRDump,
-                    "fr-dump-config": FRConfigDump,
-                }
-            )
+            # FlexRay requires the Vector XL library.
+            if DLL_PATH is not None:
+                from gallia.commands.script.flexray import (
+                    FRConfigDump,
+                    FRDump,
+                )
+
+                tree["script"].subtree.update(
+                    {
+                        "fr-dump": FRDump,
+                        "fr-dump-config": FRConfigDump,
+                    }
+                )
 
         return tree

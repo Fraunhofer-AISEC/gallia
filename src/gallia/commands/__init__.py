@@ -116,7 +116,11 @@ if sys.platform.startswith("linux"):
 
 
 if sys.platform == "win32":
-    from gallia.commands.script.flexray import FRConfigDump, FRDump
+    from gallia.transports._vxlapi import DLL_PATH
 
-    registry += [FRDump, FRConfigDump]
-    __all__ += ["FRConfigDump", "FRDump"]
+    # FlexRay requires the Vector XL library.
+    if DLL_PATH is not None:
+        from gallia.commands.script.flexray import FRConfigDump, FRDump
+
+        registry += [FRDump, FRConfigDump]
+        __all__ += ["FRConfigDump", "FRDump"]
