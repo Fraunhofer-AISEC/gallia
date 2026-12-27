@@ -65,3 +65,18 @@ def test_uris(uri: str) -> None:
 def test_invalid_uris(uri: str) -> None:
     with pytest.raises(ValidationError):
         _test_uri(uri)
+
+
+@pytest.mark.parametrize(
+    "host,port,expected",
+    [
+        ("127.0.0.1", 6801, "hsfz://127.0.0.1:6801?src_addr=0xf4"),
+        ("fd00::1", 6801, "hsfz://[fd00::1]:6801?src_addr=0xf4"),
+        ("can0", None, "hsfz://can0?src_addr=0xf4"),
+    ],
+)
+def test_from_parts(host: str, port: int | None, expected: str) -> None:
+    uri = TargetURI.from_parts("hsfz", host, port, {"src_addr": "0xf4"})
+    assert uri.raw == expected
+    assert uri.hostname == host
+    assert uri.port == port
