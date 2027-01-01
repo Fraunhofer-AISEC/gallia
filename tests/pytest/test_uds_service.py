@@ -78,3 +78,39 @@ def test_malformed_negative_response(pdu: str, expected_exception: type[Exceptio
     request = service.ReadDataByIdentifierRequest(0x1234)
     with pytest.raises(expected_exception):
         parse_pdu(bytes.fromhex(pdu), request)
+
+
+@pytest.mark.parametrize(
+    "request_,pdu,matches",
+    [
+        # The DTC is echoed
+        (service.ReportDTCExtDataRecordByDTCNumberRequest(0x123456, 0x01), "590612345624", True),
+        (service.ReportDTCExtDataRecordByDTCNumberRequest(0x123456, 0x01), "590665432124", False),
+        # The identifier is only present if it was present in the request
+        (service.ClearDynamicallyDefinedDataIdentifierRequest(0xF300), "6c03f300", True),
+        (service.ClearDynamicallyDefinedDataIdentifierRequest(0xF300), "6c03f301", False),
+        (service.ClearDynamicallyDefinedDataIdentifierRequest(0xF300), "6c03", False),
+        (service.ClearDynamicallyDefinedDataIdentifierRequest(None), "6c03", True),
+        (service.ClearDynamicallyDefinedDataIdentifierRequest(None), "6c03f300", False),
+        (service.DefineByIdentifierRequest(0xF300, 0x1234, 1, 1), "6c01f300", True),
+        (service.DefineByIdentifierRequest(0xF300, 0x1234, 1, 1), "6c01f301", False),
+        (service.DefineByMemoryAddressRequest(0xF300, 0x1234, 1), "6c02f300", True),
+        (service.DefineByMemoryAddressRequest(0xF300, 0x1234, 1), "6c02f301", False),
+    ],
+)
+def test_response_echo(request_: service.UDSRequest, pdu: str, matches: bool) -> None:
+    if matches:
+        assert parse_pdu(bytes.fromhex(pdu), request_).pdu.hex() == pdu
+    else:
+        with pytest.raises(RequestResponseMismatch):
+            parse_pdu(bytes.fromhex(pdu), request_)
+
+
+def test_truncated_dynamically_defined_data_identifier() -> None:
+    request = service.ClearDynamicallyDefinedDataIdentifierRequest(0xF300)
+    with pytest.raises(MalformedResponse, match="truncated"):
+        parse_pdu(bytes.fromhex("6c03f3"), request)
+
+    with pytest.raises(ValueError, match="truncated"):
+        service.ClearDynamicallyDefinedDataIdentifierRequest.from_pdu(bytes.fromhex("2c03f3"))
+    assert isinstance(service.UDSRequest.parse_dynamic(bytes.fromhex("2c03f3")), service.RawRequest)
